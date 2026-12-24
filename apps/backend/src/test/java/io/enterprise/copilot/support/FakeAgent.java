@@ -50,7 +50,7 @@ public class FakeAgent implements AgentGateway {
   public static Response json(int status, String json) {
     try {
       return new Response(status, MAPPER.readTree(json), null);
-    } catch (IOException e) {
+    } catch (tools.jackson.core.JacksonException e) {
       throw new IllegalStateException(e);
     }
   }
