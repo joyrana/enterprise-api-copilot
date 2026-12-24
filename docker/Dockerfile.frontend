@@ -15,7 +15,10 @@ RUN npm run build
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 2: Runtime (nginx)
 # ─────────────────────────────────────────────────────────────────────────────
-FROM nginx:1.29-alpine AS runtime
+FROM nginx:stable-alpine AS runtime
+
+# Security fixes published since the base image was built
+RUN apk upgrade --no-cache
 
 LABEL org.opencontainers.image.title="Enterprise API Copilot Frontend"
 LABEL org.opencontainers.image.description="React frontend for Enterprise API Copilot"
