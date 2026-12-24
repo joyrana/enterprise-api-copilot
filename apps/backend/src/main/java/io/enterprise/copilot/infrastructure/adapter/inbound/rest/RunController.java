@@ -288,9 +288,7 @@ public class RunController {
     JsonNode pending = run.path("pending_approval");
     String status = run.path("status").asText();
     boolean decidable = "AWAITING_APPROVAL".equals(status) || "OUTCOME_UNKNOWN".equals(status);
-    if (!decidable
-        || pending.isMissingNode()
-        || pending.isNull()) {
+    if (!decidable || pending.isMissingNode() || pending.isNull()) {
       throw new ApiException(HttpStatus.CONFLICT, "CONFLICT", "run is not awaiting approval");
     }
     return pending;
