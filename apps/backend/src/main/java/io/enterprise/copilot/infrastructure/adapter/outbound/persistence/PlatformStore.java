@@ -11,7 +11,6 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -34,7 +33,7 @@ public class PlatformStore {
   }
 
   /**
-   * Records an approval decision. A run's action can be decided once.
+   * Records a decision before it is acted on, so no approved action can happen unrecorded.
    *
    * @param runId the run
    * @param tenantId the tenant
@@ -42,33 +41,43 @@ public class PlatformStore {
    * @param decision {@code APPROVED} or {@code REJECTED}
    * @param decidedBy the deciding subject
    * @param reason an optional reason
-   * @return false if a decision for this run and action already exists
+   * @return the id to complete the record with
    */
-  public boolean recordDecision(
+  public String openDecision(
       String runId,
       String tenantId,
       String actionHash,
       String decision,
       String decidedBy,
       String reason) {
-    try {
-      jdbc.sql(
-              "INSERT INTO platform_approval_decisions (id, run_id, tenant_id, action_hash, "
-                  + "decision, decided_by, reason, decided_at) "
-                  + "VALUES (:id, :run, :tenant, :hash, :decision, :by, :reason, :at)")
-          .param("id", UUID.randomUUID().toString())
-          .param("run", runId)
-          .param("tenant", tenantId)
-          .param("hash", actionHash)
-          .param("decision", decision)
-          .param("by", decidedBy)
-          .param("reason", reason)
-          .param("at", OffsetDateTime.now(ZoneOffset.UTC))
-          .update();
-      return true;
-    } catch (DuplicateKeyException e) {
-      return false;
-    }
+    String id = UUID.randomUUID().toString();
+    jdbc.sql(
+            "INSERT INTO platform_approval_decisions (id, run_id, tenant_id, action_hash, "
+                + "decision, decided_by, reason, decided_at, outcome) "
+                + "VALUES (:id, :run, :tenant, :hash, :decision, :by, :reason, :at, 'STARTED')")
+        .param("id", id)
+        .param("run", runId)
+        .param("tenant", tenantId)
+        .param("hash", actionHash)
+        .param("decision", decision)
+        .param("by", decidedBy)
+        .param("reason", reason)
+        .param("at", OffsetDateTime.now(ZoneOffset.UTC))
+        .update();
+    return id;
+  }
+
+  /**
+   * Completes a decision with what happened.
+   *
+   * @param id the decision
+   * @param outcome {@code DONE}, {@code REFUSED} or {@code UNKNOWN} (no answer from the agent)
+   */
+  public void completeDecision(String id, String outcome) {
+    jdbc.sql("UPDATE platform_approval_decisions SET outcome = :outcome WHERE id = :id")
+        .param("outcome", outcome)
+        .param("id", id)
+        .update();
   }
 
   /**
@@ -80,7 +89,7 @@ public class PlatformStore {
    */
   public List<Map<String, Object>> decisions(String runId, String tenantId) {
     return jdbc.sql(
-            "SELECT decision, decided_by, action_hash FROM platform_approval_decisions "
+            "SELECT decision, decided_by, action_hash, outcome FROM platform_approval_decisions "
                 + "WHERE run_id = :run AND tenant_id = :tenant ORDER BY decided_at")
         .param("run", runId)
         .param("tenant", tenantId)

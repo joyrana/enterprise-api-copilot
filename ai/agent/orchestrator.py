@@ -128,7 +128,12 @@ class CheckpointStore(Protocol):
     def delete(self, run_id: str) -> None: ...
 
     def list_runs(
-        self, tenant_id: str, *, status: str | None = None, limit: int = 1000
+        self,
+        tenant_id: str,
+        *,
+        status: str | None = None,
+        requested_by: str | None = None,
+        limit: int = 1000,
     ) -> list[RunState]:
         """Runs of one tenant, newest first."""
         ...
@@ -142,12 +147,18 @@ def _run_created(state: RunState) -> float:
 
 
 def _filter_runs(
-    states: list[RunState], tenant_id: str, status: str | None, limit: int
+    states: list[RunState],
+    tenant_id: str,
+    status: str | None,
+    requested_by: str | None,
+    limit: int,
 ) -> list[RunState]:
     out = [
         s
         for s in states
-        if s.principal.tenant_id == tenant_id and (status is None or s.status.value == status)
+        if s.principal.tenant_id == tenant_id
+        and (status is None or s.status.value == status)
+        and (requested_by is None or s.principal.subject == requested_by)
     ]
     out.sort(key=_run_created, reverse=True)
     return out[:limit]
@@ -168,10 +179,15 @@ class InMemoryCheckpointStore:
         self._states.pop(run_id, None)
 
     def list_runs(
-        self, tenant_id: str, *, status: str | None = None, limit: int = 1000
+        self,
+        tenant_id: str,
+        *,
+        status: str | None = None,
+        requested_by: str | None = None,
+        limit: int = 1000,
     ) -> list[RunState]:
         states = [RunState.model_validate_json(raw) for raw in self._states.values()]
-        return _filter_runs(states, tenant_id, status, limit)
+        return _filter_runs(states, tenant_id, status, requested_by, limit)
 
 
 class FileCheckpointStore:
@@ -203,14 +219,19 @@ class FileCheckpointStore:
         self._path(run_id).unlink(missing_ok=True)
 
     def list_runs(
-        self, tenant_id: str, *, status: str | None = None, limit: int = 1000
+        self,
+        tenant_id: str,
+        *,
+        status: str | None = None,
+        requested_by: str | None = None,
+        limit: int = 1000,
     ) -> list[RunState]:
         """Linear scan — tests/demos only; use the SQL store for anything larger."""
         states = [
             RunState.model_validate_json(p.read_text(encoding="utf-8"))
             for p in self.root.glob("run_*.json")
         ]
-        return _filter_runs(states, tenant_id, status, limit)
+        return _filter_runs(states, tenant_id, status, requested_by, limit)
 
 
 class RunHaltError(Exception):

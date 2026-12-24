@@ -20,6 +20,7 @@ with one conditional upsert, so of two processes holding two valid approvals onl
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import sqlite3
 import threading
@@ -34,9 +35,11 @@ from weakref import WeakValueDictionary
 
 from ai.agent.contracts import RunState, for_storage
 from ai.agent.conversations import Conversation
+from skills.runtime.audit import AuditEvent, LoggingAuditSink
 from skills.runtime.contracts import SkillResult
 from skills.runtime.idempotency import Claim, IdempotencyRecord, UnresolvedWrite, WriteStatus
 
+_log = logging.getLogger("copilot.storage")
 SQL_DIR = Path(__file__).resolve().parent / "sql"
 
 
@@ -71,11 +74,12 @@ def apply_migrations(cur: Any, dialect: str, clock: Callable[[], float] = time.t
 
 
 # Portable statements ("?" placeholders, rewritten per dialect). Tested on SQLite and,
-# via PREPARE, on PostgreSQL (tests/integration/test_runtime_sql_postgres.py).
+# PostgreSQL (tests/unit/test_sql_store.py runs on both).
 STATEMENTS: dict[str, str] = {
     "save_run": (
-        "INSERT INTO runtime_runs (run_id, tenant_id, status, created_at, updated_at, state_json) "
-        "VALUES (?, ?, ?, ?, ?, ?) "
+        "INSERT INTO runtime_runs "
+        "(run_id, tenant_id, requested_by, status, created_at, updated_at, state_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (run_id) DO UPDATE SET status = excluded.status, "
         "updated_at = excluded.updated_at, state_json = excluded.state_json"
     ),
@@ -86,6 +90,26 @@ STATEMENTS: dict[str, str] = {
     "list_runs_status": (
         "SELECT state_json FROM runtime_runs WHERE tenant_id = ? AND status = ? "
         "ORDER BY created_at DESC LIMIT ?"
+    ),
+    "list_own_runs": (
+        "SELECT state_json FROM runtime_runs WHERE tenant_id = ? AND requested_by = ? "
+        "ORDER BY created_at DESC LIMIT ?"
+    ),
+    "list_own_runs_status": (
+        "SELECT state_json FROM runtime_runs WHERE tenant_id = ? AND requested_by = ? "
+        "AND status = ? ORDER BY created_at DESC LIMIT ?"
+    ),
+    "add_audit": (
+        "INSERT INTO runtime_audit (occurred_at, tenant_id, subject, run_id, skill_id, outcome, "
+        "event_json) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ),
+    "list_audit": (
+        "SELECT event_json FROM runtime_audit WHERE tenant_id = ? AND occurred_at < ? "
+        "ORDER BY occurred_at DESC, id DESC LIMIT ?"
+    ),
+    "list_audit_run": (
+        "SELECT event_json FROM runtime_audit WHERE tenant_id = ? AND run_id = ? "
+        "AND occurred_at < ? ORDER BY occurred_at DESC, id DESC LIMIT ?"
     ),
     "create_conversation": (
         "INSERT INTO runtime_conversations (conversation_id, tenant_id, created_by, created_at) "
@@ -376,6 +400,7 @@ class SqlRuntimeStore:
                 (
                     state.run_id,
                     state.principal.tenant_id,
+                    state.principal.subject,
                     state.status.value,
                     _created_at(state),
                     self._clock(),
@@ -392,13 +417,45 @@ class SqlRuntimeStore:
         return RunState.model_validate_json(rows[0][0]) if rows else None
 
     def list_runs(
-        self, tenant_id: str, *, status: str | None = None, limit: int = 1000
+        self,
+        tenant_id: str,
+        *,
+        status: str | None = None,
+        requested_by: str | None = None,
+        limit: int = 1000,
     ) -> list[RunState]:
-        if status is None:
-            rows = self._query(STATEMENTS["list_runs"], (tenant_id, limit))
-        else:
-            rows = self._query(STATEMENTS["list_runs_status"], (tenant_id, status, limit))
+        name = "list_own_runs" if requested_by is not None else "list_runs"
+        params = [p for p in (tenant_id, requested_by, status) if p is not None]
+        if status is not None:
+            name += "_status"
+        rows = self._query(STATEMENTS[name], (*params, limit))
         return [RunState.model_validate_json(r[0]) for r in rows]
+
+    # ── audit ────────────────────────────────────────────────────────────────
+    def add_audit(self, event: AuditEvent) -> None:
+        with self._tx() as cur:
+            cur.execute(
+                self._dialect.q(STATEMENTS["add_audit"]),
+                (
+                    event.timestamp.timestamp(),
+                    event.tenant_id,
+                    event.subject,
+                    event.run_id,
+                    event.skill_id,
+                    event.outcome,
+                    event.model_dump_json(),
+                ),
+            )
+
+    def list_audit(
+        self, tenant_id: str, *, run_id: str | None = None, before: float = 9e12, limit: int = 100
+    ) -> list[AuditEvent]:
+        """Newest first; ``before`` (epoch seconds) pages backwards."""
+        if run_id is None:
+            rows = self._query(STATEMENTS["list_audit"], (tenant_id, before, limit))
+        else:
+            rows = self._query(STATEMENTS["list_audit_run"], (tenant_id, run_id, before, limit))
+        return [AuditEvent.model_validate_json(r[0]) for r in rows]
 
     # ── ConversationStore ────────────────────────────────────────────────────
     def create_conversation(self, tenant_id: str, subject: str) -> Conversation:
@@ -506,3 +563,22 @@ class SqlRuntimeStore:
 
     def close(self) -> None:
         self._db.close()
+
+
+class SqlAuditSink:
+    """Audit events in the database, and on the log as a second, independent copy.
+
+    The event describes something that already happened, so a database failure must not turn it
+    into an error (a write would look failed and be repeated): it is logged loudly instead.
+    """
+
+    def __init__(self, store: SqlRuntimeStore) -> None:
+        self._store = store
+        self._log_sink = LoggingAuditSink()
+
+    async def emit(self, event: AuditEvent) -> None:
+        await self._log_sink.emit(event)
+        try:
+            self._store.add_audit(event)
+        except Exception:
+            _log.exception("audit event %s could not be stored", event.correlation_id)

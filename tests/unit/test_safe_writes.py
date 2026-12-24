@@ -175,15 +175,11 @@ async def test_write_claims_are_exclusive_until_the_lease_expires(open_store: Op
 def test_migrations_upgrade_an_unversioned_database(tmp_path: Path) -> None:
     import sqlite3
 
-    from ai.storage.sql_store import SQL_DIR
+    from ai.storage.sql_store import SQL_DIR, migration_files
 
     conn = sqlite3.connect(tmp_path / "s.db")
     conn.executescript((SQL_DIR / "V001__runtime.sqlite.sql").read_text())
     conn.close()
     store = SqlRuntimeStore.sqlite(tmp_path / "s.db")
-    assert [r[0] for r in store._query("SELECT version FROM runtime_schema_version", ())] == [
-        1,
-        2,
-        3,
-        4,
-    ]
+    applied = [r[0] for r in store._query("SELECT version FROM runtime_schema_version", ())]
+    assert applied == [version for version, _ in migration_files("sqlite")]

@@ -1,0 +1,25 @@
+# Who may do what (COPILOT_POLICY_FILE, required when COPILOT_RUNTIME_MODE=production).
+# Roles come from the verified identity token; anything not listed is denied. Changes go
+# through review like code. See docs/adr/ADR-0013.md.
+version: 1
+roles:
+  viewer: [catalog:read, docs:read, token:inspect, code:generate]
+  developer:
+    [catalog:read, docs:read, token:inspect, code:generate, api:invoke:read, api:invoke:write]
+  # Approvers see their tenant's runs, because they decide on them.
+  approver: [approval:grant, runs:read:all]
+  admin:
+    - catalog:read
+    - docs:read
+    - token:inspect
+    - code:generate
+    - api:invoke:read
+    - api:invoke:write
+    - api:invoke:delete
+    - approval:grant
+    - runs:read:all
+    - audit:read
+environments:
+  # In production only admins may propose writes (and a second person still approves them).
+  production:
+    developer: [catalog:read, docs:read, token:inspect, code:generate, api:invoke:read]

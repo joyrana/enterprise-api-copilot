@@ -23,6 +23,7 @@ from tests.support import Harness, build_harness
 CONTRACT = Contract("agent-service.yaml")
 SERVICE_KEY = b"s" * 32
 ALICE = Principal(subject="alice", tenant_id="acme", roles=frozenset({"developer"}))
+PRIYA = Principal(subject="priya", tenant_id="acme", roles=frozenset({"approver"}))
 GINA = Principal(subject="gina", tenant_id="globex", roles=frozenset({"developer"}))
 
 
@@ -105,7 +106,7 @@ def test_start_resume_and_isolation(env: tuple[TestClient, Harness]) -> None:
         client,
         "POST",
         f"/internal/v1/runs/{run['run_id']}/resume",
-        svc(ALICE),
+        svc(PRIYA),
         json={"approval_token": token},
     )
     assert resumed.status_code == 200 and resumed.json()["status"] == "COMPLETED"
@@ -113,7 +114,7 @@ def test_start_resume_and_isolation(env: tuple[TestClient, Harness]) -> None:
         client,
         "POST",
         f"/internal/v1/runs/{run['run_id']}/resume",
-        svc(ALICE),
+        svc(PRIYA),
         json={"approval_token": token},
     )
     assert again.status_code == 409
@@ -217,9 +218,16 @@ def test_catalog_runs_conversations_and_reject(env: tuple[TestClient, Harness]) 
     assert call(client, "GET", "/internal/v1/runs", alice, params={"limit": 0}).status_code == 400
     path = f"/internal/v1/runs/{run['run_id']}/reject"
     assert call(client, "POST", path, gina, json={}).status_code == 404
-    rejected = call(client, "POST", path, alice, json={"reason": "no"}).json()
+    assert call(client, "POST", path, alice, json={}).status_code == 403  # not an approver
+    priya = svc(PRIYA)
+    rejected = call(client, "POST", path, priya, json={"reason": "no"}).json()
     assert rejected["status"] == "REJECTED"
-    assert call(client, "POST", path, alice, json={}).status_code == 409
+    assert call(client, "POST", path, priya, json={}).status_code == 409
+
+    assert call(client, "GET", "/internal/v1/audit", alice).status_code == 403
+    root = svc(Principal(subject="root", tenant_id="acme", roles=frozenset({"admin"})))
+    events = call(client, "GET", "/internal/v1/audit", root, params={"limit": 5}).json()["events"]
+    assert events and all(e["tenant_id"] == "acme" for e in events)
 
 
 def test_readiness_follows_the_database(tmp_path: Path) -> None:
