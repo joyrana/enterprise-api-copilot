@@ -16,7 +16,6 @@ on:
 
 permissions:
   contents: read
-  checks: write
 
 jobs:
   build:
@@ -28,10 +27,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -46,23 +45,18 @@ jobs:
       - name: Build and run tests
         run: mvn -B verify --no-transfer-progress
 
-      - name: Publish test results
-        uses: dorny/test-reporter@v1
-        if: always()
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: Java Tests
-          path: apps/backend/target/surefire-reports/*.xml
-          reporter: java-junit
+          name: java-test-reports
+          path: apps/backend/target/surefire-reports/
 
       - name: Upload coverage report
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: apps/backend/target/site/jacoco/jacoco.xml
           flags: backend
-
-      - name: OWASP Dependency Check
-        run: mvn -B dependency-check:check --no-transfer-progress
-        continue-on-error: true
 
   # The platform contract suite (tests/contract) runs unchanged against the Spring Boot jar,
   # with PostgreSQL behind it and the Python agent service in front of the sandbox.
@@ -83,7 +77,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -91,8 +85,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
-          cache: pip
-      - run: pip install -e ".[dev]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked --extra dev
       - name: Build the jar
         run: mvn -B -q -f apps/backend/pom.xml package -DskipTests -Dspotless.check.skip=true -Dcheckstyle.skip=true --no-transfer-progress
       - name: Contract suite against Spring Boot and the Python facade
@@ -100,4 +94,4 @@ jobs:
           COPILOT_SPRING_DB_URL: jdbc:postgresql://127.0.0.1:5432/copilot_contract
           COPILOT_SPRING_DB_USER: copilot
           COPILOT_SPRING_DB_PASSWORD: ci-only-not-a-secret
-        run: pytest -q tests/contract
+        run: uv run --no-sync pytest -q tests/contract
