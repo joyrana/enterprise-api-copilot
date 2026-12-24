@@ -265,7 +265,8 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
                 methods=["GET"],
             ),
             Route("/api/v1/runs/{run_id}/reject", endpoint(reject, **secured), methods=["POST"]),
-        ]
+        ],
+        lifespan=runs.lifespan,
     )
     app.state.authority = authority
     app.state.runs = runs

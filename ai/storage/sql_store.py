@@ -145,6 +145,14 @@ STATEMENTS: dict[str, str] = {
         "UPDATE runtime_runs SET lease_owner = NULL, lease_until = NULL "
         "WHERE run_id = ? AND lease_owner = ?"
     ),
+    "abandoned_runs": (
+        "SELECT run_id FROM runtime_runs WHERE status = 'RUNNING' AND (lease_until <= ? "
+        "OR (lease_until IS NULL AND updated_at <= ?)) ORDER BY updated_at LIMIT ?"
+    ),
+    "write_state": (
+        "SELECT status, lease_until FROM runtime_writes WHERE tenant_id = ? AND idem_key = ?"
+    ),
+    "delete_run": "DELETE FROM runtime_runs WHERE run_id = ?",
     "purge_runs": (
         "DELETE FROM runtime_runs WHERE updated_at < ? "
         "AND status IN ('COMPLETED', 'REJECTED', 'FAILED')"
@@ -326,6 +334,20 @@ class SqlRuntimeStore:
         with self._tx() as cur:
             cur.execute(self._dialect.q(STATEMENTS["release_run"]), (run_id, owner))
 
+    def abandoned_runs(self, grace_s: float, limit: int = 50) -> list[str]:
+        """RUNNING runs that no live process holds."""
+        now = self._clock()
+        rows = self._query(STATEMENTS["abandoned_runs"], (now, now - grace_s, limit))
+        return [row[0] for row in rows]
+
+    def write_state(self, tenant_id: str, key: str) -> tuple[WriteStatus, bool] | None:
+        """Ledger status of a write, and whether a process may still be executing it."""
+        rows = self._query(STATEMENTS["write_state"], (tenant_id, key))
+        if not rows:
+            return None
+        status = WriteStatus(rows[0][0])
+        return status, status is WriteStatus.IN_PROGRESS and rows[0][1] > self._clock()
+
     # ── retention ────────────────────────────────────────────────────────────
     def purge(self, older_than_s: float, *, dry_run: bool = False) -> dict[str, int]:
         """Delete finished work older than ``older_than_s``.
@@ -360,6 +382,10 @@ class SqlRuntimeStore:
                     for_storage(state).model_dump_json(),
                 ),
             )
+
+    def delete(self, run_id: str) -> None:
+        with self._tx() as cur:
+            cur.execute(self._dialect.q(STATEMENTS["delete_run"]), (run_id,))
 
     def load(self, run_id: str) -> RunState | None:
         rows = self._query(STATEMENTS["load_run"], (run_id,))
@@ -462,6 +488,10 @@ class SqlRuntimeStore:
                 self._dialect.q(STATEMENTS["finish_write"]),
                 (status.value, self._clock(), tenant_id, key),
             )
+
+    async def status(self, tenant_id: str, key: str) -> WriteStatus | None:
+        found = self.write_state(tenant_id, key)
+        return found[0] if found else None
 
     async def find_unresolved(
         self, tenant_id: str, action_hash: str, *, exclude_key: str

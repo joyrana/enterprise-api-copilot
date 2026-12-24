@@ -11,7 +11,7 @@ LLM server (mlx-lm) and the sandbox gateway.
 | Platform (Spring) | `GET /api/v1/health` (`"service":"copilot-platform-spring"`), `/actuator/health` | PostgreSQL: approval decisions + audit log (Flyway) |
 | Platform facade (dev) | `GET /api/v1/health` | runs/approvals/idempotency in `COPILOT_STATE_DB` (SQLite) |
 | LLM server (mlx-lm) | `curl :8000/v1/models` | none (model weights in `~/.cache/huggingface`) |
-| Agent service | `GET /internal/v1/health` (reports skill count) | same store (required) |
+| Agent service | live: `GET /internal/v1/health`; ready: `GET /internal/v1/ready` (database, model) | same store (required) |
 | Sandbox gateway | `GET /healthz` | in memory (synthetic data, resets on restart) |
 | CLI | `copilot doctor` | config + backend health + login |
 
@@ -70,6 +70,18 @@ capped at 6000 characters per field, local file only, off by default.
 the timeline (SSE, `Last-Event-ID` resumes). The stream ends after a `status` event once the
 run has settled (a `settled` timeline event). Behind a proxy, disable response buffering
 (`X-Accel-Buffering: no` is sent).
+
+## Restarts and crashes
+
+On SIGTERM the agent refuses new runs (`503 SHUTTING_DOWN`), gives running ones 25 seconds, then
+stops. Give the container at least 40 seconds to terminate. Each running run holds a 60-second
+database lease that its process renews. When a lease expires, any agent process settles the run:
+
+- not started yet: it starts again, once;
+- waiting on an approved write that was never sent: back to `AWAITING_APPROVAL`;
+- interrupted while sending a write: `OUTCOME_UNKNOWN` (see below);
+- the write had completed: `COMPLETED`, with its stored result;
+- anything else: `FAILED`, stating that nothing was changed.
 
 ## Common incidents
 

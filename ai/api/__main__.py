@@ -49,7 +49,9 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit("COPILOT_STATE_DB is required for the agent service (durable runs)")
         app = create_agent_app(services, service_key=key, store=services.state)
         port = args.port or 8001
-    uvicorn.run(app, host=args.host, port=port, log_level="info")
+    # Event streams can stay open for minutes: cut them after 5 s so that running runs get the
+    # rest of the shutdown window (RunService.drain).
+    uvicorn.run(app, host=args.host, port=port, log_level="info", timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":

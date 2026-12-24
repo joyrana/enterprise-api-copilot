@@ -29,6 +29,14 @@ paths:
                 properties:
                   status: {type: string, enum: [UP]}
                   skills: {type: integer}
+  /internal/v1/ready:
+    get:
+      operationId: agentReady
+      description: Readiness. Only the database decides; the model is reported.
+      security: []
+      responses:
+        "200": {$ref: "#/components/responses/Readiness"}
+        "503": {$ref: "#/components/responses/Readiness"}
   /internal/v1/runs:
     get:
       operationId: agentListRuns
@@ -273,6 +281,21 @@ components:
       scheme: bearer
       bearerFormat: JWT (HS256, aud=copilot-agent, iss=copilot-platform, exp ≤ 5 min)
   responses:
+    Readiness:
+      description: Whether this process can take work
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status, checks]
+            properties:
+              status: {type: string, enum: [UP, DOWN]}
+              checks:
+                type: object
+                required: [database, model]
+                properties:
+                  database: {type: string, enum: [UP, DOWN]}
+                  model: {type: string, enum: [UP, DOWN, NOT_CONFIGURED]}
     Error:
       description: Error
       content:

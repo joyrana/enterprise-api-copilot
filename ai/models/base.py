@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Sequence
@@ -54,6 +55,18 @@ class ModelProvider(Protocol):
     model: str
 
     async def generate(self, request: ModelRequest) -> ModelResponse: ...
+
+
+async def model_reachable(provider: ModelProvider, *, timeout_s: float = 2.0) -> bool:
+    """Best effort: providers without a cheap ``ping`` count as reachable."""
+    ping = getattr(provider, "ping", None)
+    if ping is None:
+        return True
+    try:
+        async with asyncio.timeout(timeout_s):
+            return bool(await ping())
+    except Exception:
+        return False
 
 
 class StructuredOutputError(ValueError):

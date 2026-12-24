@@ -73,6 +73,8 @@ class IdempotencyStore(Protocol):
         self, tenant_id: str, action_hash: str, *, exclude_key: str
     ) -> UnresolvedWrite | None: ...
 
+    async def status(self, tenant_id: str, key: str) -> WriteStatus | None: ...
+
 
 @dataclass
 class _Entry:
@@ -120,6 +122,10 @@ class InMemoryIdempotencyStore:
         entry = self._writes.get((tenant_id, key))
         if entry is not None:
             entry.status = status
+
+    async def status(self, tenant_id: str, key: str) -> WriteStatus | None:
+        entry = self._writes.get((tenant_id, key))
+        return entry.status if entry else None
 
     async def find_unresolved(
         self, tenant_id: str, action_hash: str, *, exclude_key: str

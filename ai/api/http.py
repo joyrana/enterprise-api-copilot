@@ -24,6 +24,7 @@ from ai.api.runs import (
     RunConflictError,
     RunForbiddenError,
     RunNotFoundError,
+    ShuttingDownError,
 )
 from ai.models.limiter import ModelBusyError
 from ai.telemetry import parse_traceparent, trace_scope
@@ -105,6 +106,10 @@ def endpoint(
             busy = error(request, rid, 429, "MODEL_BUSY", str(exc))
             busy.headers["Retry-After"] = str(exc.retry_after_s)
             return busy
+        except ShuttingDownError as exc:
+            restarting = error(request, rid, 503, "SHUTTING_DOWN", str(exc))
+            restarting.headers["Retry-After"] = "5"
+            return restarting
         except ConversationNotFoundError:
             return error(request, rid, 404, "RESOURCE_NOT_FOUND", "conversation not found")
         except RunNotFoundError:

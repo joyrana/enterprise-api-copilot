@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -12,6 +13,7 @@ from starlette.testclient import TestClient
 from ai.agent.orchestrator import InMemoryCheckpointStore
 from ai.api.agent_app import create_agent_app, service_authority
 from ai.api.auth import TokenAuthority
+from ai.storage.sql_store import SqlRuntimeStore
 from skills.runtime.approval_service import ApprovalService
 from skills.runtime.contracts import Principal
 from skills.runtime.policy import LocalPolicyEngine
@@ -218,6 +220,18 @@ def test_catalog_runs_conversations_and_reject(env: tuple[TestClient, Harness]) 
     rejected = call(client, "POST", path, alice, json={"reason": "no"}).json()
     assert rejected["status"] == "REJECTED"
     assert call(client, "POST", path, alice, json={}).status_code == 409
+
+
+def test_readiness_follows_the_database(tmp_path: Path) -> None:
+    services = build_harness().services
+    services.state = SqlRuntimeStore.sqlite(tmp_path / "s.db")
+    app = create_agent_app(services, service_key=SERVICE_KEY, store=services.state)
+    with TestClient(app) as client:
+        up = call(client, "GET", "/internal/v1/ready")
+        assert up.status_code == 200
+        assert up.json()["checks"] == {"database": "UP", "model": "NOT_CONFIGURED"}
+        services.state.close()
+        assert call(client, "GET", "/internal/v1/ready").status_code == 503
 
 
 def test_every_documented_operation_was_exercised() -> None:

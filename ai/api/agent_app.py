@@ -8,6 +8,8 @@ service; this API only forwards them to the skill runtime, which verifies them.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,8 +27,10 @@ from ai.api.platform_app import assert_principal
 from ai.api.runs import RunService, RunView
 from ai.api.sse import stream_run
 from ai.bootstrap import Services
+from ai.models.base import model_reachable
 from skills.runtime.contracts import Principal
 
+_log = logging.getLogger("copilot.api")
 SERVICE_ISSUER = "copilot-platform"
 SERVICE_AUDIENCE = "copilot-agent"
 SERVICE_TOKEN_MAX_TTL_S = 300
@@ -79,6 +83,21 @@ def create_agent_app(
 
     async def health(request: Request, _: Principal | None) -> Response:
         return json({"status": "UP", "skills": len(services.registry)})
+
+    async def ready(request: Request, _: Principal | None) -> Response:
+        """Can this process take work? The model is reported, but only the database decides:
+        without a model the catalog, approvals and history still work."""
+        checks = {"database": "UP", "model": "NOT_CONFIGURED"}
+        if services.state is not None:
+            try:
+                await asyncio.to_thread(services.state.ping)
+            except Exception as exc:
+                _log.error("database check failed (%s)", type(exc).__name__)
+                checks["database"] = "DOWN"
+        if services.llm is not None:
+            checks["model"] = "UP" if await model_reachable(services.llm) else "DOWN"
+        up = checks["database"] == "UP"
+        return json({"status": "UP" if up else "DOWN", "checks": checks}, 200 if up else 503)
 
     async def start(request: Request, principal: Principal | None) -> Response:
         p = assert_principal(principal)
@@ -178,6 +197,7 @@ def create_agent_app(
     return Starlette(
         routes=[
             Route("/internal/v1/health", endpoint(health, authority=None), methods=["GET"]),
+            Route("/internal/v1/ready", endpoint(ready, authority=None), methods=["GET"]),
             Route("/internal/v1/runs", endpoint(start, authority=authority), methods=["POST"]),
             Route("/internal/v1/runs", endpoint(list_runs, authority=authority), methods=["GET"]),
             Route("/internal/v1/skills", endpoint(skills, authority=authority), methods=["GET"]),
@@ -222,5 +242,6 @@ def create_agent_app(
                 endpoint(resume, authority=authority),
                 methods=["POST"],
             ),
-        ]
+        ],
+        lifespan=runs.lifespan,
     )

@@ -48,6 +48,8 @@ from skills.runtime.redaction import redact, redact_text
 _log = logging.getLogger("copilot.runs")
 # How long a crashed process keeps its runs before another may take them over.
 LEASE_S = 60.0
+RECOVERY_INTERVAL_S = 30.0
+DRAIN_S = 25.0
 
 
 class RunNotFoundError(LookupError):
@@ -63,6 +65,10 @@ class RunConflictError(RuntimeError):
 
 
 class RunForbiddenError(PermissionError):
+    pass
+
+
+class ShuttingDownError(RuntimeError):
     pass
 
 
@@ -141,6 +147,7 @@ class RunService:
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._owner = f"{socket.gethostname()}:{os.getpid()}"
         self._tasks: set[asyncio.Task[None]] = set()
+        self._draining = False
 
     @asynccontextmanager
     async def _exclusive(self, run_id: str) -> AsyncIterator[None]:
@@ -164,7 +171,8 @@ class RunService:
             if store.load(run_id) is None:
                 raise RunNotFoundError(run_id)
             raise RunConflictError("run is being changed by another request")
-        heartbeat = asyncio.create_task(self._renew(store, run_id, owner))
+        holder = asyncio.current_task()
+        heartbeat = asyncio.create_task(self._renew(store, run_id, owner, holder))
         try:
             yield
         finally:
@@ -172,11 +180,18 @@ class RunService:
             store.release_run(run_id, owner)
 
     @staticmethod
-    async def _renew(store: SqlRuntimeStore, run_id: str, owner: str) -> None:
+    async def _renew(
+        store: SqlRuntimeStore, run_id: str, owner: str, holder: asyncio.Task[Any] | None
+    ) -> None:
         while True:
             await asyncio.sleep(LEASE_S / 3)
             try:
-                store.acquire_run(run_id, owner, LEASE_S)
+                if store.acquire_run(run_id, owner, LEASE_S):
+                    continue
+                _log.error("lost the lease of %s; stopping its execution here", run_id)
+                if holder is not None:
+                    holder.cancel()
+                return
             except Exception:  # a database blip must not end the run; the lease outlives it
                 _log.exception("could not renew the lease of %s", run_id)
 
@@ -237,20 +252,52 @@ class RunService:
         if waiting is not None:
             # A plain next message while a run waits for an answer is that answer.
             return await self.clarify(waiting.run_id, principal, query)
-        state = await self.orchestrator.run(
+        state = self._create(principal, query, environment, conversation_id, context)
+        try:
+            async with self._leased(state.run_id):
+                return await self._execute(state)
+        except ModelBusyError:
+            self.store.delete(state.run_id)  # not admitted: 429, and no run exists
+            raise
+
+    def _create(
+        self,
+        principal: Principal,
+        query: str,
+        environment: str,
+        conversation_id: str | None,
+        context: ConversationContext | None,
+    ) -> RunState:
+        """Persist a run before it starts, so a crash can never lose it."""
+        if self._draining:
+            raise ShuttingDownError("the service is restarting; try again in a moment")
+        self.orchestrator.check_admission()
+        state = self.orchestrator.new_state(
             query,
             principal=principal,
             environment=environment,
             conversation_id=conversation_id,
             context=context,
         )
-        state.events.insert(0, RunEvent(kind="created", detail={"at": state.started_at}))
+        state.events.append(RunEvent(kind="created", detail={"at": state.started_at}))
         self.store.save(state)
         if conversation_id is not None:
             self.conversations.add_conversation_run(
                 conversation_id, state.run_id, principal.tenant_id
             )
         return state
+
+    async def _execute(self, state: RunState) -> RunState:
+        return await self.orchestrator.run(
+            state.query,
+            principal=state.principal,
+            environment=state.environment,
+            conversation_id=state.conversation_id,
+            context=ConversationContext(turns=state.history, user_texts=state.prior_user_texts)
+            if state.conversation_id
+            else None,
+            state=state,
+        )
 
     async def start_async(
         self,
@@ -267,38 +314,29 @@ class RunService:
         context, waiting = self._context_for(principal, conversation_id)
         if waiting is not None:
             return await self.clarify(waiting.run_id, principal, query)
-        self.orchestrator.check_admission()
-        state = self.orchestrator.new_state(
-            query,
-            principal=principal,
-            environment=environment,
-            conversation_id=conversation_id,
-            context=context,
-        )
-        state.events.append(RunEvent(kind="created", detail={"at": state.started_at}))
-        self.store.save(state)
-        if conversation_id is not None:
-            self.conversations.add_conversation_run(
-                conversation_id, state.run_id, principal.tenant_id
-            )
-        task = asyncio.create_task(self._execute_in_background(state, principal, query))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        state = self._create(principal, query, environment, conversation_id, context)
+        self._spawn(state)
         return state.model_copy(deep=True)
 
-    async def _execute_in_background(
-        self, state: RunState, principal: Principal, query: str
-    ) -> None:
+    def _spawn(self, state: RunState) -> None:
+        task = asyncio.create_task(self._execute_in_background(state))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _execute_in_background(self, state: RunState) -> None:
         try:
-            await self.orchestrator.run(
-                query,
-                principal=principal,
-                environment=state.environment,
-                conversation_id=state.conversation_id,
-                state=state,
-            )
+            async with self._leased(state.run_id):
+                await self._run_to_end(state)
+        except RunConflictError:
+            _log.info("%s is executed by another process", state.run_id)
+
+    async def _run_to_end(self, state: RunState) -> None:
+        try:
+            await self._execute(state)
         except Exception as exc:  # the caller already has a run id: end it visibly
             busy = isinstance(exc, ModelBusyError)
+            if not busy:
+                _log.exception("run %s stopped unexpectedly", state.run_id)
             state.status = RunStatus.FAILED
             state.message = (
                 f"The model is busy; try again in about {exc.retry_after_s}s."
@@ -308,7 +346,71 @@ class RunService:
             state.events.append(
                 RunEvent(kind="run_error", detail={"type": type(exc).__name__, "model_busy": busy})
             )
+            state.settled = True
             self.store.save(state)
+
+    # ── lifecycle of the process ─────────────────────────────────────────────
+    async def recover(self) -> int:
+        """Take over runs whose process died; returns how many were settled or restarted."""
+        store = self.store
+        if not isinstance(store, SqlRuntimeStore) or self._draining:
+            return 0
+        recovered = 0
+        for run_id in store.abandoned_runs(LEASE_S):
+            try:
+                async with self._leased(run_id):
+                    state = store.load(run_id)
+                    if state is None or state.status is not RunStatus.RUNNING:
+                        continue
+                    if self._write_in_flight(store, state):
+                        continue  # its ledger lease has to expire first
+                    _log.warning("recovering abandoned run %s", run_id)
+                    if await self.orchestrator.recover(state):
+                        await self._run_to_end(state)
+                    recovered += 1
+            except RunConflictError:
+                continue  # another replica is on it
+            except Exception:  # one broken run must not stop the others
+                _log.exception("could not recover run %s", run_id)
+        return recovered
+
+    @staticmethod
+    def _write_in_flight(store: SqlRuntimeStore, state: RunState) -> bool:
+        if state.pending_approval is None:
+            return False
+        key = state.idempotency_keys[state.pending_approval.step_id]
+        written = store.write_state(state.principal.tenant_id, key)
+        return written is not None and written[1]
+
+    async def drain(self, timeout_s: float) -> None:
+        """Stop taking new runs and let running ones finish. What is left when the time is up
+        is picked up by another process (or the next start) through ``recover``."""
+        self._draining = True
+        if self._tasks:
+            _log.info("waiting for %d running runs", len(self._tasks))
+            await asyncio.wait(self._tasks, timeout=timeout_s)
+        for task in list(self._tasks):
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+
+    @asynccontextmanager
+    async def lifespan(self, _app: object = None) -> AsyncIterator[None]:
+        """Recovery loop while serving, drain on shutdown (Starlette ``lifespan``)."""
+
+        async def loop() -> None:
+            while True:
+                try:
+                    await self.recover()
+                except Exception:
+                    _log.exception("run recovery failed")
+                await asyncio.sleep(RECOVERY_INTERVAL_S)
+
+        recovery = asyncio.create_task(loop())
+        try:
+            yield
+        finally:
+            recovery.cancel()
+            await self.drain(DRAIN_S)
 
     async def clarify(self, run_id: str, principal: Principal, message: str) -> RunState:
         async with self._exclusive(run_id):
