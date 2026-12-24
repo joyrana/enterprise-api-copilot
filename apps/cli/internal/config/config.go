@@ -88,7 +88,8 @@ func Save(path string, cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
-	raw, err := json.MarshalIndent(cfg, "", "  ")
+	// Tokens are stored on purpose: 0600 file in a 0700 directory, refused if others can read it.
+	raw, err := json.MarshalIndent(cfg, "", "  ") //nolint:gosec // G117: see above
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}

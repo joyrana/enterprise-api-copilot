@@ -28,7 +28,7 @@ class ApprovalMinterTest {
   private static ApprovalMinter minter(String key) {
     return new ApprovalMinter(
         new CopilotProperties(
-            new CopilotProperties.Auth("k", "i", "a", 3600, false, "", null),
+            new CopilotProperties.Auth("k", "i", "a", 3600, false, "", null, OIDC),
             new CopilotProperties.Agent("http://x", "k", 120, 10),
             new CopilotProperties.Approval(key, 600),
             "sandbox",

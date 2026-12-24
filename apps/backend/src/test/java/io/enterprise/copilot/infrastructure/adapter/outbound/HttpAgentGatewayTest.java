@@ -91,7 +91,14 @@ class HttpAgentGatewayTest {
     CopilotProperties props =
         new CopilotProperties(
             new CopilotProperties.Auth(
-                "k".repeat(40), "copilot-platform", "copilot-platform", 3600, false, "", null),
+                "k".repeat(40),
+                "copilot-platform",
+                "copilot-platform",
+                3600,
+                false,
+                "",
+                null,
+                OIDC),
             new CopilotProperties.Agent(baseUrl, "s".repeat(40), 120, 5),
             new CopilotProperties.Approval("a".repeat(40), 600),
             "sandbox",
