@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 from collections.abc import Iterator
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -47,10 +48,36 @@ def env() -> Iterator[tuple[httpx.Client, Harness]]:
         yield stack
 
 
-def _login_page(browser: httpx.Client, page: httpx.Response, user: str) -> httpx.Response:
+class Browser:
+    """Enough of a browser: like real ones, it returns ``Secure`` cookies to http://localhost."""
+
+    def __init__(self) -> None:
+        self.cookies: dict[str, str] = {}
+
+    def __call__(self, method: str, url: str, *, follow: bool = False, **kw: Any) -> httpx.Response:
+        for _ in range(10):
+            sent = {"Cookie": "; ".join(f"{k}={v}" for k, v in self.cookies.items())}
+            response = httpx.request(method, url, headers=sent, **kw)
+            for header in response.headers.get_list("set-cookie"):
+                name, _, value = header.split(";", 1)[0].partition("=")
+                self.cookies[name] = value
+            if not (follow and response.is_redirect):
+                return response
+            method, url, kw = "GET", str(response.url.join(response.headers["location"])), {}
+        raise AssertionError("too many redirects")
+
+
+def _login_page(
+    browser: Browser, page: httpx.Response, user: str, *, follow: bool = False
+) -> httpx.Response:
     action = re.search(r'action="([^"]+)"', page.text)
     assert action, page.text[:500]
-    return browser.post(html.unescape(action.group(1)), data={"username": user, "password": user})
+    return browser(
+        "POST",
+        html.unescape(action.group(1)),
+        data={"username": user, "password": user},
+        follow=follow,
+    )
 
 
 def sign_in(user: str) -> str:
@@ -58,20 +85,21 @@ def sign_in(user: str) -> str:
     meta = httpx.get(f"{ISSUER}/.well-known/openid-configuration").json()
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-    with httpx.Client() as browser:
-        page = browser.get(
-            meta["authorization_endpoint"],
-            params={
-                "client_id": "copilot-web",
-                "response_type": "code",
-                "scope": "openid profile",
-                "redirect_uri": REDIRECT,
-                "state": "s",
-                "code_challenge": challenge.rstrip(b"=").decode(),
-                "code_challenge_method": "S256",
-            },
-        )
-        back = _login_page(browser, page, user)
+    browser = Browser()
+    page = browser(
+        "GET",
+        meta["authorization_endpoint"],
+        params={
+            "client_id": "copilot-web",
+            "response_type": "code",
+            "scope": "openid profile",
+            "redirect_uri": REDIRECT,
+            "state": "s",
+            "code_challenge": challenge.rstrip(b"=").decode(),
+            "code_challenge_method": "S256",
+        },
+    )
+    back = _login_page(browser, page, user)
     assert back.status_code == 302, back.text[:500]
     code = parse_qs(urlsplit(back.headers["location"]).query)["code"][0]
     tokens = httpx.post(
@@ -139,14 +167,18 @@ def test_the_cli_device_flow(env: tuple[httpx.Client, Harness]) -> None:
         meta["device_authorization_endpoint"],
         data={"client_id": "copilot-cli", "scope": "openid"},
     ).json()
-    with httpx.Client(follow_redirects=True) as browser:
-        page = browser.get(device["verification_uri_complete"])
-        consent = _login_page(browser, page, "alice")
-        action = re.search(r'action="([^"]+)"', consent.text)
-        assert action, consent.text[:500]
-        code = re.search(r'name="code" value="([^"]+)"', consent.text)
-        target = str(consent.url.join(html.unescape(action.group(1))))
-        browser.post(target, data={"code": code.group(1) if code else "", "accept": "Yes"})
+    browser = Browser()
+    page = browser("GET", device["verification_uri_complete"], follow=True)
+    consent = _login_page(browser, page, "alice", follow=True)
+    action = re.search(r'action="([^"]+)"', consent.text)
+    assert action, consent.text[:500]
+    code = re.search(r'name="code" value="([^"]+)"', consent.text)
+    browser(
+        "POST",
+        str(consent.url.join(html.unescape(action.group(1)))),
+        data={"code": code.group(1) if code else "", "accept": "Yes"},
+        follow=True,
+    )
     tokens = httpx.post(
         meta["token_endpoint"],
         data={
