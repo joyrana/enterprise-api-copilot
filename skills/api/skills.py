@@ -324,16 +324,35 @@ def build_api_skills(catalog: ApiCatalog, gateway: ApiGateway) -> list[SkillDefi
             query = {
                 k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in inp.query.items()
             }
-            response = await gateway.call(
-                environment=ctx.environment,
-                method=op.method,
-                path=path,
-                scopes=frozenset(op.scopes),
-                query=query,
-                body=inp.body,
-                headers=headers,
-                correlation_id=ctx.correlation_id,
-            )
+            write = METHOD_CLASS.get(op.method, ("", SideEffect.READ))[1].requires_approval
+            resend_safe = op.requires_idempotency_key or op.method in {"PUT", "DELETE"}
+            try:
+                response = await gateway.call(
+                    environment=ctx.environment,
+                    method=op.method,
+                    path=path,
+                    scopes=frozenset(op.scopes),
+                    query=query,
+                    body=inp.body,
+                    headers=headers,
+                    correlation_id=ctx.correlation_id,
+                )
+            except SkillError as exc:
+                exc.resend_safe = resend_safe
+                raise
+            if write and response.status_code >= 500:
+                # A 5xx does not say whether the write was applied before it failed.
+                raise SkillError(
+                    SkillErrorCode.UPSTREAM_UNAVAILABLE,
+                    f"upstream returned HTTP {response.status_code}",
+                    details={
+                        "status_code": response.status_code,
+                        "correlation_id": response.correlation_id,
+                    },
+                    retryable=response.status_code in RETRYABLE_STATUS,
+                    maybe_executed=True,
+                    resend_safe=resend_safe,
+                )
             if response.status_code in RETRYABLE_STATUS:
                 raise SkillError(
                     SkillErrorCode.UPSTREAM_UNAVAILABLE,
@@ -418,6 +437,7 @@ def build_api_skills(catalog: ApiCatalog, gateway: ApiGateway) -> list[SkillDefi
             SkillErrorCode.DESTINATION_BLOCKED,
             SkillErrorCode.RESPONSE_TOO_LARGE,
             SkillErrorCode.NOT_CONFIGURED,
+            SkillErrorCode.OUTCOME_UNKNOWN,
         }
     )
     retry = RetryPolicy(max_attempts=3, initial_backoff_s=0.2, max_backoff_s=1.0)

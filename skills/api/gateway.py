@@ -129,7 +129,11 @@ class ApiGateway:
         correlation_id: str,
     ) -> SafeResponse:
         url = self.base_url(environment) + path
-        token = await self._tokens[environment].token(scopes)
+        try:
+            token = await self._tokens[environment].token(scopes)
+        except SkillError as exc:
+            exc.maybe_executed = False  # the API itself was not called yet
+            raise
         request_headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",

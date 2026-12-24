@@ -504,7 +504,7 @@ def build_components(
         fallback, _ = select(defaults)
         out = fallback + out
         rejected.append("no valid data component chosen; showing the default layout")
-    if state.status is RunStatus.AWAITING_APPROVAL and state.pending_approval is not None:
+    if state.status.needs_decision and state.pending_approval is not None:
         out.append(
             UIComponent(
                 id="approval",

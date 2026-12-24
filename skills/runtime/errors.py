@@ -28,6 +28,8 @@ class SkillErrorCode(StrEnum):
     UPSTREAM_ERROR = "UPSTREAM_ERROR"
     NOT_CONFIGURED = "NOT_CONFIGURED"
     BUDGET_EXCEEDED = "BUDGET_EXCEEDED"
+    # A write was sent but no definitive answer came back: it may or may not have happened.
+    OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
@@ -41,6 +43,10 @@ class SkillError(Exception):
 
     ``message`` must be safe to show to a user and to a model: no secrets, no stack
     traces, no raw upstream bodies.
+
+    ``maybe_executed`` marks a failure that happened after the request may have reached the
+    upstream. ``resend_safe`` says the same request can be repeated without a second effect
+    (the operation honours an idempotency key, or its method is idempotent).
     """
 
     def __init__(
@@ -50,9 +56,13 @@ class SkillError(Exception):
         *,
         details: dict[str, Any] | None = None,
         retryable: bool | None = None,
+        maybe_executed: bool = False,
+        resend_safe: bool = False,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.details = details or {}
         self.retryable = code in RETRYABLE_CODES if retryable is None else retryable
+        self.maybe_executed = maybe_executed
+        self.resend_safe = resend_safe

@@ -178,7 +178,7 @@ func runExitCode(status string) int {
 	switch status {
 	case "COMPLETED":
 		return ExitOK
-	case "AWAITING_APPROVAL", "NEEDS_CLARIFICATION":
+	case "AWAITING_APPROVAL", "NEEDS_CLARIFICATION", "OUTCOME_UNKNOWN":
 		return ExitActionNeeded
 	default:
 		return ExitRunFailed
@@ -305,7 +305,7 @@ func (a *app) runsApprove(ctx context.Context, args []string) (int, error) {
 		return ExitError, err
 	}
 	p := run.PendingApproval
-	if run.Status != "AWAITING_APPROVAL" || p == nil {
+	if (run.Status != "AWAITING_APPROVAL" && run.Status != "OUTCOME_UNKNOWN") || p == nil {
 		return ExitError, fmt.Errorf("run %s is %s, not awaiting approval", id, run.Status)
 	}
 	a.printf("Requested by %s:\n  %s\n  skill %s, environment %s\n  action hash %s\n", run.RequestedBy, p.Summary, p.SkillID, p.Environment, p.ActionHash)

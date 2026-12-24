@@ -20,6 +20,8 @@ Properties (tested in ``tests/unit/test_agent.py``):
 * a side-effecting step without approval stops the run in ``AWAITING_APPROVAL`` with the
   exact action hash; ``resume`` continues from the checkpoint with an approval token and
   the *same* idempotency key;
+* a write whose response was lost stops in ``OUTCOME_UNKNOWN``; approving again resends the
+  identical request with the same idempotency key;
 * missing required arguments stop the run in ``NEEDS_CLARIFICATION`` instead of guessing;
 * upstream 4xx outcomes trigger one bounded documentation lookup to explain the failure;
 * in agentic mode the model can only call resolved skills, must describe an operation
@@ -429,7 +431,7 @@ class Orchestrator:
         state = self.checkpoints.load(run_id)
         if state is None:
             raise KeyError(f"unknown run {run_id}")
-        if state.status is not RunStatus.AWAITING_APPROVAL or state.pending_approval is None:
+        if not state.status.needs_decision or state.pending_approval is None:
             raise ValueError("run is not awaiting approval")
         state.status = RunStatus.RUNNING
         state.settled = False
@@ -442,6 +444,9 @@ class Orchestrator:
                 detail={"step_id": state.pending_approval.step_id, "approval_wait_s": waited},
             )
         )
+        # Durable before the write is sent, still naming the pending step: a crash from here on
+        # must not look like a run that is simply waiting for an approver.
+        self.checkpoints.save(state)
         if state.mode == "agentic" and self.step_planner is not None:
             await self._execute_agentic(state, approval_token=approval_token)
         else:
@@ -596,7 +601,10 @@ class Orchestrator:
                         )
                         break
                     self._check_budget(state)
-                elif active_seconds(state) > state.budget.deadline_s:
+                elif (
+                    state.pending_approval is None
+                    and active_seconds(state) > state.budget.deadline_s
+                ):
                     # A resumed, approved step already counted its tool call when it paused.
                     raise RunHaltError(RunStatus.FAILED, "run deadline exceeded")
                 if state.cursor < len(state.plan.steps):
@@ -936,7 +944,8 @@ class Orchestrator:
         try:
             while state.cursor < len(steps):
                 step = steps[state.cursor]
-                self._check_budget(state)
+                if state.pending_approval is None:  # an approved step was already counted
+                    self._check_budget(state)
                 token = (
                     approval_token
                     if state.pending_approval and state.pending_approval.step_id == step.step_id
@@ -1069,6 +1078,9 @@ class Orchestrator:
             )
             state.message = f"Approval required: {state.pending_approval.summary}"
             return None
+        if result.error.code is SkillErrorCode.OUTCOME_UNKNOWN:
+            self._outcome_unknown(state, step, skill_id, arguments, result)
+            return None
         if recoverable and result.error.code in _RECOVERABLE_CODES:
             return result  # an observation the planner can correct
         if result.error.code in _DENIAL_CODES:
@@ -1082,6 +1094,51 @@ class Orchestrator:
         )
         raise RunHaltError(
             RunStatus.FAILED, f"{skill_id} failed ({code}): {result.error.message}.{advice}"
+        )
+
+    def _outcome_unknown(
+        self,
+        state: RunState,
+        step: PlanStep,
+        skill_id: str,
+        arguments: dict[str, Any],
+        result: SkillResult,
+    ) -> None:
+        """Pause on a write that may have happened. FAILED would invite a duplicate."""
+        described = self._described(state, arguments.get("operation_id")) or {}
+        deduplicated = bool(described.get("requires_idempotency_key"))
+        summary = self._summarise_action(state, skill_id, arguments, step.step_id)
+        state.status = RunStatus.OUTCOME_UNKNOWN
+        state.pending_approval = PendingApproval(
+            step_id=step.step_id,
+            skill_id=skill_id,
+            action_hash=str(result.action_hash),
+            environment=state.environment,
+            summary=f"Resend the identical request: {summary}",
+            arguments=redact(arguments),
+        )
+        advice = (
+            "Approving resends it with the same idempotency key, so the API can recognise the "
+            "duplicate."
+            if deduplicated
+            else "This API does not declare idempotency-key support: check whether the action "
+            "happened before approving a resend."
+        )
+        reason = result.error.message if result.error else "no response"
+        state.message = (
+            f"{summary}: {reason}. It may already have been executed, so do not start it again. "
+            f"{advice} Reject to close this run after checking the API."
+        )
+        state.events.append(
+            RunEvent(
+                kind="outcome_unknown",
+                detail={
+                    "step_id": step.step_id,
+                    "correlation_id": result.correlation_id,
+                    "attempts": result.attempts,
+                    "api_deduplicates": deduplicated,
+                },
+            )
         )
 
     def _summarise_action(

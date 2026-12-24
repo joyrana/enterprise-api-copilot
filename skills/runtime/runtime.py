@@ -1,8 +1,12 @@
 """The skill runtime: the only path from a proposed tool call to its execution.
 
 Order of checks (ADR-0006): resolve → validate input → environment allowlist → policy →
-approval (side-effecting skills) → idempotency → execute with timeout/retries →
-validate output → audit + telemetry.
+approval (side-effecting skills) → idempotency → write ledger → execute with
+timeout/retries → validate output → audit + telemetry.
+
+A write whose outcome cannot be known (the response was lost after the request may have been
+sent) ends as ``OUTCOME_UNKNOWN``, never as an ordinary failure: repeating it is only safe with
+the same idempotency key.
 
 ``invoke`` never raises for skill-level failures; it returns a ``SkillResult`` with a
 typed error so callers (agent, MCP adapter) handle every outcome explicitly.
@@ -29,7 +33,7 @@ from skills.runtime.contracts import (
     SkillResult,
 )
 from skills.runtime.errors import SkillError, SkillErrorCode
-from skills.runtime.idempotency import IdempotencyRecord, IdempotencyStore
+from skills.runtime.idempotency import Claim, IdempotencyRecord, IdempotencyStore, WriteStatus
 from skills.runtime.policy import EnvironmentPolicy, PolicyDecisionPort
 from skills.runtime.registry import SkillRegistry
 
@@ -237,6 +241,21 @@ class SkillRuntime:
                     replay = existing.result.model_copy(update={"replayed": True})
                     return replay, {"outcome": "replayed"}
 
+                # The same action from another run may already have happened: asking again must
+                # not repeat it with a new key.
+                unresolved = await self._idempotency.find_unresolved(
+                    ctx.principal.tenant_id, act, exclude_key=ctx.idempotency_key
+                )
+                if unresolved is not None:
+                    where = f"run {unresolved.run_id}" if unresolved.run_id else "an earlier call"
+                    err = SkillError(
+                        SkillErrorCode.IDEMPOTENCY_CONFLICT,
+                        f"an identical write from {where} has an unknown outcome; resolve it "
+                        "first so the action is not performed twice",
+                        details={"run_id": unresolved.run_id},
+                    )
+                    return self._failure(skill.id, skill.version, ctx, err, started, act), denied
+
                 if not ctx.approval_token:
                     err = SkillError(
                         SkillErrorCode.APPROVAL_REQUIRED,
@@ -269,17 +288,52 @@ class SkillRuntime:
                     return self._failure(skill.id, skill.version, ctx, err, started, act), denied
                 audit = {"approval_id": grant.approval_id, "approver": grant.approver}
 
-                result = await self._execute(skill, validated, ctx, started, act)
-                # Only definitive outcomes are cached; retryable failures may be retried
-                # with the same key (and a fresh approval).
-                if result.ok or (result.error and not result.error.retryable):
+                # Recorded before anything is sent, and claimed atomically across processes.
+                attempts = skill.retry.max_attempts
+                lease_s = attempts * (skill.timeout_s + skill.retry.max_backoff_s) + 30
+                claim = await self._idempotency.begin(
+                    ctx.principal.tenant_id, ctx.idempotency_key, act, ctx.run_id, lease_s
+                )
+                if claim is Claim.REFUSED:
+                    err = SkillError(
+                        SkillErrorCode.IDEMPOTENCY_CONFLICT,
+                        "this write is already being executed",
+                    )
+                    return self._failure(skill.id, skill.version, ctx, err, started, act), denied
+
+                result = await self._execute(
+                    skill, validated, ctx, started, act, uncertain=claim is Claim.RESEND
+                )
+                unknown = result.error is not None and (
+                    result.error.code is SkillErrorCode.OUTCOME_UNKNOWN
+                )
+                # Only definitive outcomes are cached; anything else may be retried with the
+                # same key (and a fresh approval).
+                definitive = result.ok or (
+                    result.error is not None and not result.error.retryable and not unknown
+                )
+                if definitive:
                     await self._idempotency.put(
                         ctx.principal.tenant_id, ctx.idempotency_key, IdempotencyRecord(act, result)
                     )
-                return result, {"outcome": "succeeded" if result.ok else "failed", **audit}
+                await self._idempotency.finish(
+                    ctx.principal.tenant_id,
+                    ctx.idempotency_key,
+                    WriteStatus.UNKNOWN
+                    if unknown
+                    else WriteStatus.DONE
+                    if definitive
+                    else WriteStatus.CLOSED,
+                )
+                outcome = "succeeded" if result.ok else "unknown" if unknown else "failed"
+                return result, {"outcome": outcome, **audit}
 
         result = await self._execute(skill, validated, ctx, started, act)
         return result, {"outcome": "succeeded" if result.ok else "failed"}
+
+    async def close_unknown_write(self, tenant_id: str, key: str) -> None:
+        """A person checked the upstream (or accepts the doubt): stop blocking new requests."""
+        await self._idempotency.finish(tenant_id, key, WriteStatus.CLOSED)
 
     async def _execute(
         self,
@@ -288,19 +342,29 @@ class SkillRuntime:
         ctx: InvocationContext,
         started: float,
         act: str,
+        *,
+        uncertain: bool = False,
     ) -> SkillResult:
+        """``uncertain``: an earlier attempt of this write may already have been executed."""
+        write = skill.side_effect.requires_approval
         attempt = 0
         while True:
             attempt += 1
             try:
                 raw = await asyncio.wait_for(skill.handler(validated, ctx), timeout=skill.timeout_s)
             except TimeoutError:
-                error = SkillError(SkillErrorCode.TIMEOUT, f"skill exceeded {skill.timeout_s}s")
+                error = SkillError(
+                    SkillErrorCode.TIMEOUT,
+                    f"skill exceeded {skill.timeout_s}s",
+                    maybe_executed=write,
+                )
             except SkillError as exc:
                 error = exc
             except Exception as exc:
                 _log.exception("unexpected failure in skill %s (%s)", skill.id, type(exc).__name__)
-                error = SkillError(SkillErrorCode.INTERNAL_ERROR, "internal error in skill")
+                error = SkillError(
+                    SkillErrorCode.INTERNAL_ERROR, "internal error in skill", maybe_executed=write
+                )
             else:
                 try:
                     output = skill.output_model.model_validate(
@@ -311,7 +375,10 @@ class SkillRuntime:
                         SkillErrorCode.INVALID_OUTPUT,
                         "skill produced output that violates its contract",
                         details={"errors": _validation_summary(exc)},
+                        maybe_executed=write,
                     )
+                    if write:
+                        err = self._outcome_unknown(err, attempt)
                     return self._failure(skill.id, skill.version, ctx, err, started, act, attempt)
                 return SkillResult(
                     skill_id=skill.id,
@@ -323,9 +390,27 @@ class SkillRuntime:
                     correlation_id=ctx.correlation_id,
                     action_hash=act,
                 )
-            if not error.retryable or attempt >= skill.retry.max_attempts:
+            uncertain = uncertain or (write and error.maybe_executed)
+            # Repeating a write that may have happened is only automatic when the operation
+            # is known to tolerate it.
+            repeat = error.retryable and not (
+                write and error.maybe_executed and not error.resend_safe
+            )
+            if not repeat or attempt >= skill.retry.max_attempts:
+                if uncertain and (error.maybe_executed or error.retryable):
+                    error = self._outcome_unknown(error, attempt)
                 return self._failure(skill.id, skill.version, ctx, error, started, act, attempt)
             await self._sleep(skill.retry.backoff(attempt))
+
+    @staticmethod
+    def _outcome_unknown(cause: SkillError, attempts: int) -> SkillError:
+        return SkillError(
+            SkillErrorCode.OUTCOME_UNKNOWN,
+            f"the request was sent but its outcome is unknown ({cause.message})",
+            details={**cause.details, "cause": cause.code.value, "attempts": attempts},
+            maybe_executed=True,
+            resend_safe=cause.resend_safe,
+        )
 
     @staticmethod
     def _failure(

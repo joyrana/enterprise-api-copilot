@@ -14,9 +14,8 @@ portable (``ON CONFLICT``, bound parameters) and the schema has a PostgreSQL twi
 through :class:`SqlDialect` when the driver can be installed (STATUS.md).
 
 Concurrency note: the per-key ``asyncio.Lock`` serialises idempotent execution inside one
-process. Across processes, double execution of a write is prevented by the single-use
-approval (every write consumes a fresh approval atomically); the upstream gateway's own
-``Idempotency-Key`` handling is the second line.
+process. Across processes the write ledger (``runtime_writes``) does: ``begin`` claims a key
+with one conditional upsert, so of two processes holding two valid approvals only one sends.
 """
 
 from __future__ import annotations
@@ -35,12 +34,40 @@ from typing import Any
 from ai.agent.contracts import RunState
 from ai.agent.conversations import Conversation
 from skills.runtime.contracts import SkillResult
-from skills.runtime.idempotency import IdempotencyRecord
+from skills.runtime.idempotency import Claim, IdempotencyRecord, UnresolvedWrite, WriteStatus
 
 SQL_DIR = Path(__file__).resolve().parent / "sql"
-SCHEMA_SQLITE = SQL_DIR / "V001__runtime.sqlite.sql"
-# Applied in order on start-up; every file is idempotent (``IF NOT EXISTS``).
-MIGRATIONS_SQLITE = (SCHEMA_SQLITE, SQL_DIR / "V002__conversations.sqlite.sql")
+
+
+def migration_files(dialect: str) -> list[tuple[int, Path]]:
+    """``V<version>__<name>.<dialect>.sql`` files in version order."""
+    return sorted((int(p.name[1:4]), p) for p in SQL_DIR.glob(f"V*.{dialect}.sql"))
+
+
+def split_statements(script: str) -> list[str]:
+    """Statements of a migration script (``--`` comments removed)."""
+    text = "\n".join(line.split("--", 1)[0] for line in script.splitlines())
+    return [s.strip() for s in text.split(";") if s.strip()]
+
+
+def apply_migrations(cur: Any, dialect: str, clock: Callable[[], float] = time.time) -> None:
+    """Apply pending migrations. The caller holds a transaction that excludes other migrators."""
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS runtime_schema_version "
+        "(version INTEGER PRIMARY KEY, applied_at DOUBLE PRECISION NOT NULL)"
+    )
+    cur.execute("SELECT version FROM runtime_schema_version")
+    done = {row[0] for row in cur.fetchall()}
+    for version, path in migration_files(dialect):
+        if version in done:
+            continue
+        for statement in split_statements(path.read_text(encoding="utf-8")):
+            cur.execute(statement)
+        cur.execute(
+            "INSERT INTO runtime_schema_version (version, applied_at) "  # noqa: S608
+            f"VALUES ({version}, {clock()!r})"
+        )
+
 
 # Portable statements ("?" placeholders, rewritten per dialect). Tested on SQLite and,
 # via PREPARE, on PostgreSQL (tests/integration/test_runtime_sql_postgres.py).
@@ -90,6 +117,25 @@ STATEMENTS: dict[str, str] = {
         "(tenant_id, idem_key, action_hash, result_json, created_at) "
         "VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant_id, idem_key) DO NOTHING"
     ),
+    "write_status": ("SELECT status FROM runtime_writes WHERE tenant_id = ? AND idem_key = ?"),
+    "begin_write": (
+        "INSERT INTO runtime_writes "
+        "(tenant_id, idem_key, action_hash, run_id, status, lease_until, updated_at) "
+        "VALUES (?, ?, ?, ?, 'IN_PROGRESS', ?, ?) "
+        "ON CONFLICT (tenant_id, idem_key) DO UPDATE SET status = 'IN_PROGRESS', "
+        "lease_until = excluded.lease_until, updated_at = excluded.updated_at "
+        "WHERE runtime_writes.status IN ('UNKNOWN', 'CLOSED') "
+        "OR (runtime_writes.status = 'IN_PROGRESS' "
+        "AND runtime_writes.lease_until <= excluded.updated_at)"
+    ),
+    "finish_write": (
+        "UPDATE runtime_writes SET status = ?, updated_at = ? WHERE tenant_id = ? AND idem_key = ?"
+    ),
+    "unresolved_write": (
+        "SELECT idem_key, run_id, status FROM runtime_writes "
+        "WHERE tenant_id = ? AND action_hash = ? AND idem_key <> ? "
+        "AND status IN ('IN_PROGRESS', 'UNKNOWN') ORDER BY updated_at LIMIT 1"
+    ),
 }
 
 
@@ -133,10 +179,18 @@ class SqlRuntimeStore:
             if str(path) != ":memory:":
                 Path(path).parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
-            conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=5000")
-            for migration in MIGRATIONS_SQLITE:
-                conn.executescript(migration.read_text(encoding="utf-8"))
+            conn.execute("PRAGMA journal_mode=WAL")
+            # IMMEDIATE takes the write lock first, so processes starting together queue up
+            # (busy_timeout) instead of failing with "database is locked".
+            cur = conn.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            try:
+                apply_migrations(cur, "sqlite")
+            except BaseException:
+                cur.execute("ROLLBACK")
+                raise
+            cur.execute("COMMIT")
             return conn
 
         return cls(connect, SQLITE, **kw)
@@ -252,6 +306,38 @@ class SqlRuntimeStore:
                     self._clock(),
                 ),
             )
+
+    # ── write ledger ─────────────────────────────────────────────────────────
+    async def begin(
+        self, tenant_id: str, key: str, action_hash: str, run_id: str | None, lease_s: float
+    ) -> Claim:
+        now = self._clock()
+        with self._tx() as cur:
+            cur.execute(self._dialect.q(STATEMENTS["write_status"]), (tenant_id, key))
+            row = cur.fetchone()
+            cur.execute(
+                self._dialect.q(STATEMENTS["begin_write"]),
+                (tenant_id, key, action_hash, run_id, now + lease_s, now),
+            )
+            if cur.rowcount != 1:
+                return Claim.REFUSED
+        resend = row is not None and row[0] in ("IN_PROGRESS", "UNKNOWN")
+        return Claim.RESEND if resend else Claim.NEW
+
+    async def finish(self, tenant_id: str, key: str, status: WriteStatus) -> None:
+        with self._tx() as cur:
+            cur.execute(
+                self._dialect.q(STATEMENTS["finish_write"]),
+                (status.value, self._clock(), tenant_id, key),
+            )
+
+    async def find_unresolved(
+        self, tenant_id: str, action_hash: str, *, exclude_key: str
+    ) -> UnresolvedWrite | None:
+        rows = self._query(STATEMENTS["unresolved_write"], (tenant_id, action_hash, exclude_key))
+        if not rows:
+            return None
+        return UnresolvedWrite(rows[0][0], rows[0][1], WriteStatus(rows[0][2]))
 
     def lock(self, tenant_id: str, key: str) -> asyncio.Lock:
         return self._locks.setdefault((tenant_id, key), asyncio.Lock())

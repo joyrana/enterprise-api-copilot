@@ -378,7 +378,7 @@ components:
         deprecated: {type: boolean}
     RunStatus:
       type: string
-      enum: [RUNNING, AWAITING_APPROVAL, NEEDS_CLARIFICATION, COMPLETED, REJECTED, FAILED]
+      enum: [RUNNING, AWAITING_APPROVAL, NEEDS_CLARIFICATION, COMPLETED, REJECTED, FAILED, OUTCOME_UNKNOWN]
     RunCreate:
       type: object
       additionalProperties: false

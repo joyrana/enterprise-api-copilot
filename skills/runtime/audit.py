@@ -25,7 +25,7 @@ class AuditEvent(BaseModel):
     environment: str
     correlation_id: str
     run_id: str | None = None
-    outcome: str  # succeeded | failed | denied | replayed
+    outcome: str  # succeeded | failed | denied | replayed | unknown
     error_code: str | None = None
     action_hash: str | None = None
     approval_id: str | None = None
