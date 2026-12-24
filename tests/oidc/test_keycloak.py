@@ -1,7 +1,7 @@
 """Production sign-in against a real identity provider (Keycloak) and the real Spring backend.
 
 Opt-in: ``COPILOT_TEST_OIDC_ISSUER=http://localhost:8180/realms/copilot`` with the realm from
-``deployment/keycloak/dev-realm.json`` (its passwords equal the user names, development only).
+``deployment/keycloak/copilot-realm.json`` (its passwords equal the user names, development only).
 """
 
 from __future__ import annotations
