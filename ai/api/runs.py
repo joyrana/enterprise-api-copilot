@@ -3,15 +3,23 @@
 * Runs are tenant-scoped: another tenant's run is indistinguishable from a missing one.
 * Approving requires the caller to repeat the exact ``action_hash`` that was displayed,
   so a human can never approve something other than what they saw (ADR-0006).
-* A per-run lock serialises approve/reject/resume; a second approval gets a conflict.
+* A per-run lock and database lease serialise approve/reject/resume, also across replicas;
+  a second approval gets a conflict.
 * ``RunView`` is the public projection: no internal results, no tokens, text redacted.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
+import socket
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
+from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, Field
 
@@ -36,6 +44,10 @@ from ai.storage.sql_store import SqlRuntimeStore
 from skills.runtime.approval_service import ApprovalService
 from skills.runtime.contracts import Principal
 from skills.runtime.redaction import redact, redact_text
+
+_log = logging.getLogger("copilot.runs")
+# How long a crashed process keeps its runs before another may take them over.
+LEASE_S = 60.0
 
 
 class RunNotFoundError(LookupError):
@@ -125,11 +137,48 @@ class RunService:
         self.conversations: ConversationStore = conversations or (
             store if isinstance(store, SqlRuntimeStore) else InMemoryConversationStore()
         )
-        self._locks: dict[str, asyncio.Lock] = {}
+        # Weak: a lock disappears with the last request that uses it.
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._owner = f"{socket.gethostname()}:{os.getpid()}"
         self._tasks: set[asyncio.Task[None]] = set()
 
-    def _lock(self, run_id: str) -> asyncio.Lock:
-        return self._locks.setdefault(run_id, asyncio.Lock())
+    @asynccontextmanager
+    async def _exclusive(self, run_id: str) -> AsyncIterator[None]:
+        """Only one request at a time may change a run: a lock here, a lease between replicas.
+
+        State must be loaded inside this block, so a request that lost the race sees what the
+        winner did.
+        """
+        lock = self._locks.setdefault(run_id, asyncio.Lock())
+        async with lock, self._leased(run_id):
+            yield
+
+    @asynccontextmanager
+    async def _leased(self, run_id: str) -> AsyncIterator[None]:
+        store = self.store
+        if not isinstance(store, SqlRuntimeStore):
+            yield
+            return
+        owner = f"{self._owner}:{uuid.uuid4().hex[:8]}"
+        if not store.acquire_run(run_id, owner, LEASE_S):
+            if store.load(run_id) is None:
+                raise RunNotFoundError(run_id)
+            raise RunConflictError("run is being changed by another request")
+        heartbeat = asyncio.create_task(self._renew(store, run_id, owner))
+        try:
+            yield
+        finally:
+            heartbeat.cancel()
+            store.release_run(run_id, owner)
+
+    @staticmethod
+    async def _renew(store: SqlRuntimeStore, run_id: str, owner: str) -> None:
+        while True:
+            await asyncio.sleep(LEASE_S / 3)
+            try:
+                store.acquire_run(run_id, owner, LEASE_S)
+            except Exception:  # a database blip must not end the run; the lease outlives it
+                _log.exception("could not renew the lease of %s", run_id)
 
     def create_conversation(self, principal: Principal) -> Conversation:
         return self.conversations.create_conversation(principal.tenant_id, principal.subject)
@@ -262,7 +311,7 @@ class RunService:
             self.store.save(state)
 
     async def clarify(self, run_id: str, principal: Principal, message: str) -> RunState:
-        async with self._lock(run_id):
+        async with self._exclusive(run_id):
             state = self.get(run_id, principal.tenant_id)
             if state.principal.subject != principal.subject:
                 # The answer grounds argument values and the run keeps the requester's
@@ -291,7 +340,7 @@ class RunService:
     async def approve(self, run_id: str, approver: Principal, action_hash: str) -> RunState:
         if self.approvals is None:
             raise RunForbiddenError("approvals are not handled by this service")
-        async with self._lock(run_id):
+        async with self._exclusive(run_id):
             state = self.get(run_id, approver.tenant_id)
             pending = state.pending_approval
             if not state.status.needs_decision or pending is None:
@@ -319,7 +368,7 @@ class RunService:
 
         ``approver`` (the subject the platform vetted) is recorded as an ``approved`` event.
         """
-        async with self._lock(run_id):
+        async with self._exclusive(run_id):
             state = self.get(run_id, tenant_id)
             if not state.status.needs_decision:
                 raise RunConflictError("run is not awaiting approval")
@@ -330,7 +379,7 @@ class RunService:
             return resumed
 
     async def reject(self, run_id: str, approver: Principal, reason: str | None) -> RunState:
-        async with self._lock(run_id):
+        async with self._exclusive(run_id):
             state = self.get(run_id, approver.tenant_id)
             if not state.status.needs_decision:
                 raise RunConflictError("run is not awaiting approval")

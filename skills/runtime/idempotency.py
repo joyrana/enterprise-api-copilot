@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
+from weakref import WeakValueDictionary
 
 from skills.runtime.contracts import SkillResult
 
@@ -86,7 +87,7 @@ class InMemoryIdempotencyStore:
 
     def __init__(self, *, clock: Callable[[], float] = time.time) -> None:
         self._records: dict[tuple[str, str], IdempotencyRecord] = {}
-        self._locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
         self._writes: dict[tuple[str, str], _Entry] = {}
         self._clock = clock
 

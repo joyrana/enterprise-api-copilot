@@ -121,15 +121,16 @@ queue. No executed action is affected.
 **Rotate service-token keys** (`COPILOT_SERVICE_TOKEN_KEY`): update platform and agent
 together; in-flight tokens expire within 5 minutes.
 
-**Back up state:** `sqlite3 "$COPILOT_STATE_DB" ".backup state-$(date +%F).db"` (safe
+**Back up state:** PostgreSQL: your usual base backups with point-in-time recovery; the agent's
+tables are in the `copilot_agent` schema. SQLite: `sqlite3 "$COPILOT_STATE_DB" ".backup state-$(date +%F).db"` (safe
 while running, WAL mode). Restoring an old backup re-enables approvals consumed after the
 backup only if they are still unexpired (≤15 minutes) — restore with services stopped and
 wait 15 minutes before restarting if that matters.
 
 **Retention:** consumed approvals are purged after expiry automatically. Runs and
-idempotency records are kept; prune with
-`DELETE FROM runtime_runs WHERE updated_at < strftime('%s','now','-90 days')` per the
-retention policy.
+idempotency records, writes and conversations are removed by `python -m ai.maintenance purge --days 90`
+(add `--dry-run` to count first); schedule it daily. Runs waiting for a person and writes with
+an unknown outcome are never removed.
 
 ## Evaluation and benchmarks
 

@@ -359,7 +359,7 @@ orchestration = [
     { name = "langgraph-checkpoint-postgres" },
 ]
 postgres = [
-    { name = "psycopg", extra = ["binary"] },
+    { name = "psycopg", extra = ["binary", "pool"] },
 ]
 telemetry = [
     { name = "opentelemetry-api" },
@@ -381,7 +381,7 @@ requires-dist = [
     { name = "openai", marker = "extra == 'openai'", specifier = ">=2,<4" },
     { name = "opentelemetry-api", marker = "extra == 'telemetry'", specifier = ">=1.44,<2" },
     { name = "opentelemetry-sdk", marker = "extra == 'telemetry'", specifier = ">=1.44,<2" },
-    { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.3,<4" },
+    { name = "psycopg", extras = ["binary", "pool"], marker = "extra == 'postgres'", specifier = ">=3.3,<4" },
     { name = "pydantic", specifier = ">=2.13,<3" },
     { name = "pyjwt", specifier = ">=2.10,<3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9,<10" },
@@ -1029,6 +1029,9 @@ wheels = [
 [package.optional-dependencies]
 binary = [
     { name = "psycopg-binary", marker = "implementation_name != 'pypy'" },
+]
+pool = [
+    { name = "psycopg-pool" },
 ]
 
 [[package]]
