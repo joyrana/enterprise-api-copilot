@@ -6,7 +6,6 @@
  */
 package io.enterprise.copilot.infrastructure.adapter.inbound.rest;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.enterprise.copilot.infrastructure.adapter.inbound.rest.dto.ApiErrorResponse;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -21,6 +20,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Gives every request an id (echoing a well-formed {@code X-Request-Id}) and rejects bodies over 64

@@ -9,12 +9,12 @@ package io.enterprise.copilot.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.enterprise.copilot.infrastructure.config.CopilotProperties;
 import java.time.Instant;
 import java.util.Base64;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** The token format is the contract with the agent's skill runtime (ADR-0006). */
 class ApprovalMinterTest {

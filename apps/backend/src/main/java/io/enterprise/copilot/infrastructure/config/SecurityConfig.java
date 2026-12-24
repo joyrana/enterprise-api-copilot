@@ -6,7 +6,6 @@
  */
 package io.enterprise.copilot.infrastructure.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.enterprise.copilot.application.TokenService;
 import io.enterprise.copilot.infrastructure.adapter.inbound.rest.PlatformRequestFilter;
 import io.enterprise.copilot.infrastructure.adapter.inbound.rest.dto.ApiErrorResponse;
@@ -39,6 +38,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Stateless bearer-token security.

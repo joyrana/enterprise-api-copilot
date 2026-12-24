@@ -6,8 +6,6 @@
  */
 package io.enterprise.copilot.support;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.enterprise.copilot.application.AgentGateway;
 import io.enterprise.copilot.application.Caller;
 import java.io.IOException;
@@ -17,6 +15,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** Scripted agent service: records each call and answers from a handler. */
 public class FakeAgent implements AgentGateway {

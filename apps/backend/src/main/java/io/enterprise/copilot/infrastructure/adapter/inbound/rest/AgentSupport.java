@@ -6,12 +6,12 @@
  */
 package io.enterprise.copilot.infrastructure.adapter.inbound.rest;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import io.enterprise.copilot.application.AgentGateway;
 import io.enterprise.copilot.application.ApiException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import tools.jackson.databind.JsonNode;
 
 /** Shared helpers for controllers that relay agent responses. */
 final class AgentSupport {

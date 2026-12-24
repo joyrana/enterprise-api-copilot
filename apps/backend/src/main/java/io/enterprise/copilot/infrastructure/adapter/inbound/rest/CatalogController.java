@@ -6,7 +6,6 @@
  */
 package io.enterprise.copilot.infrastructure.adapter.inbound.rest;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import io.enterprise.copilot.application.AgentGateway;
 import io.enterprise.copilot.application.Caller;
 import java.nio.charset.StandardCharsets;
@@ -19,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriUtils;
+import tools.jackson.databind.JsonNode;
 
 /** Skills and API catalog reads, served by the agent service's skill runtime. */
 @RestController
