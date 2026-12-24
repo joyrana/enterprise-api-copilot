@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Clock, RefreshCw } from 'lucide-react';
 import { ApiError, type Run, type RunStatus } from '@/api/client';
-import { platform, getToken } from '@/api/session';
+import { platform } from '@/api/session';
+import { mayDecide, useAuth } from '@/components/auth/AuthContext';
 import { GenUI } from '@/components/genui/GenUI';
 
 const STATUSES: RunStatus[] = [
@@ -37,16 +38,11 @@ export function HistoryPage() {
   const [status, setStatus] = useState<RunStatus | ''>('');
   const [load, setLoad] = useState<Load>({ state: 'idle' });
   const [selected, setSelected] = useState<Run | null>(null);
-  const [roles, setRoles] = useState<string[]>([]);
-  const [subject, setSubject] = useState<string | null>(null);
+  const { me } = useAuth();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const refresh = async () => {
-    if (!getToken()) {
-      setLoad({ state: 'error', message: 'Sign in on the Chat page to see your runs.' });
-      return;
-    }
     setLoad({ state: 'loading' });
     try {
       setLoad({ state: 'ready', runs: await platform.listRuns(status || undefined, 50) });
@@ -58,18 +54,6 @@ export function HistoryPage() {
       setLoad({ state: 'error', message });
     }
   };
-
-  useEffect(() => {
-    if (getToken()) {
-      platform
-        .me()
-        .then((me) => {
-          setRoles(me.roles);
-          setSubject(me.subject);
-        })
-        .catch(() => setRoles([]));
-    }
-  }, []);
 
   const replace = (updated: Run) => {
     setSelected(updated);
@@ -192,7 +176,7 @@ export function HistoryPage() {
           <GenUI
             run={selected}
             busy={busy}
-            canDecide={roles.includes('approver') || roles.includes('admin')}
+            canDecide={mayDecide(me, selected.requested_by)}
             decide={(approve) => {
               const pending = selected.pending_approval;
               if (!pending) return;
@@ -204,7 +188,7 @@ export function HistoryPage() {
             }}
             // Only the requester may answer (the server returns 403 to anyone else).
             clarify={
-              selected.requested_by === subject
+              selected.requested_by === me.subject
                 ? (answer) => void act(() => platform.clarifyRun(selected.run_id, answer))
                 : undefined
             }

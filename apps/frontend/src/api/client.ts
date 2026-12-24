@@ -6,7 +6,7 @@
  * actually happened instead of a fabricated result.
  */
 
-import { readEventStream, type RunProgressEvent } from './sse.ts';
+import { followEventStream, type RunProgressEvent } from './sse.ts';
 
 export type { RunProgressEvent } from './sse.ts';
 
@@ -99,6 +99,16 @@ export interface Me {
   roles: string[];
 }
 
+/** How to sign in, and which environments may be offered (public). */
+export interface AuthConfig {
+  mode: 'dev' | 'oidc';
+  issuer?: string;
+  web_client_id?: string;
+  scopes?: string;
+  environments: string[];
+  default_environment: string;
+}
+
 export interface Skill {
   id: string;
   name: string;
@@ -151,6 +161,8 @@ export interface ClientOptions {
   /** Returns the current bearer token, or null when signed out. */
   getToken?: () => string | null;
   fetchImpl?: typeof fetch;
+  /** Called when the platform refuses the token (expired or revoked). */
+  onUnauthorized?: () => void;
 }
 
 const ACTION_HASH = /^[0-9a-f]{64}$/;
@@ -189,6 +201,7 @@ export function createClient(options: ClientOptions = {}) {
       redirect: 'error',
     });
     const text = await response.text();
+    if (response.status === 401 && token) options.onUnauthorized?.();
     if (!response.ok) {
       let parsed: ApiErrorBody;
       try {
@@ -209,6 +222,7 @@ export function createClient(options: ClientOptions = {}) {
   return {
     health: () =>
       request<{ status: string; service: string; version: string }>('GET', '/api/v1/health'),
+    authConfig: () => request<AuthConfig>('GET', '/api/v1/auth/config'),
     devToken: (subject: string) =>
       request<{ access_token: string; token_type: string; expires_in: number }>(
         'POST',
@@ -254,17 +268,20 @@ export function createClient(options: ClientOptions = {}) {
         { mode: 'async' }
       );
     },
-    /** Resolves when the server closes the stream (the run finished or paused). */
+    /** Resolves when the run finished or paused; a dropped connection is resumed. */
     streamRun: (
       runId: string,
       onEvent: (event: RunProgressEvent) => void,
-      streamOptions: { signal?: AbortSignal; lastEventId?: number } = {}
+      streamOptions: { signal?: AbortSignal; lastEventId?: number; retryDelayMs?: number } = {}
     ) => {
       assertRunId(runId);
-      const token = options.getToken?.() ?? null;
-      return readEventStream(
+      return followEventStream(
         `${baseUrl}/api/v1/runs/${runId}/events`,
-        token ? { Authorization: `Bearer ${token}` } : {},
+        () => {
+          const token = options.getToken?.() ?? null; // may have been renewed meanwhile
+          const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+          return headers;
+        },
         onEvent,
         { fetchImpl: doFetch, ...streamOptions }
       );

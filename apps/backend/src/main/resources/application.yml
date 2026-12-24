@@ -51,16 +51,25 @@ management:
 
 copilot:
   default-environment: ${COPILOT_DEFAULT_ENVIRONMENT:sandbox}
+  environments: ${COPILOT_ENVIRONMENTS:sandbox}
   auth:
     # HS256 key for platform tokens in local mode. Required (>= 32 bytes) unless an OIDC issuer
     # is configured. Never commit a real value.
     token-key: ${COPILOT_PLATFORM_TOKEN_KEY:}
     issuer: copilot-platform
-    audience: copilot-platform
-    max-ttl-seconds: 3600
+    audience: ${COPILOT_OIDC_AUDIENCE:copilot-platform}
+    # Longest token lifetime accepted. Some providers issue tokens for up to 90 minutes.
+    max-ttl-seconds: ${COPILOT_AUTH_MAX_TTL_SECONDS:3600}
     dev-token-enabled: ${COPILOT_DEV_TOKEN_ENABLED:false}
     dev-users: ${COPILOT_DEV_USERS:alice:acme:developer,priya:acme:approver,vic:acme:viewer,root:acme:admin,gina:globex:developer}
     oidc-issuer-uri: ${COPILOT_OIDC_ISSUER_URI:}
+    oidc:
+      web-client-id: ${COPILOT_OIDC_WEB_CLIENT_ID:}
+      cli-client-id: ${COPILOT_OIDC_CLI_CLIENT_ID:}
+      scopes: ${COPILOT_OIDC_SCOPES:openid profile offline_access}
+      tenant-claim: ${COPILOT_OIDC_TENANT_CLAIM:tenant_id}
+      roles-claim: ${COPILOT_OIDC_ROLES_CLAIM:roles}
+      fixed-tenant: ${COPILOT_OIDC_FIXED_TENANT:}
   agent:
     base-url: ${COPILOT_AGENT_URL:http://127.0.0.1:8001}
     service-key: ${COPILOT_SERVICE_TOKEN_KEY:}

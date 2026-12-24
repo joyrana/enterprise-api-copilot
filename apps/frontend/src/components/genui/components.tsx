@@ -421,7 +421,8 @@ export function ApprovalRequest({ data }: { data: Props }) {
       </p>
       {actionable && canDecide === false ? (
         <p className="text-xs text-gray-400">
-          Waiting for an approver. You do not have the approver role.
+          Waiting for an approver. You cannot decide this: it takes the approver role, and never the
+          person who made the request.
         </p>
       ) : actionable ? (
         <div className="flex gap-2">

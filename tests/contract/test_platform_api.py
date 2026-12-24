@@ -72,6 +72,12 @@ def login(client: TestClient, subject: str) -> str:
     return str(response.json()["access_token"])
 
 
+def test_sign_in_configuration_is_public(env: tuple[TestClient, Harness]) -> None:
+    client, _ = env
+    config = call(client, "GET", "/api/v1/auth/config").json()
+    assert config["mode"] == "dev" and "sandbox" in config["environments"]
+
+
 def test_health_and_identity(env: tuple[TestClient, Harness]) -> None:
     client, _ = env
     assert call(client, "GET", "/api/v1/health").json()["status"] == "UP"

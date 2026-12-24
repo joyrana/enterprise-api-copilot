@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 )
 
 // DefaultBackendURL is the local platform API.
@@ -29,6 +30,11 @@ type Config struct {
 	BackendURL string `json:"backend_url,omitempty"`
 	Token      string `json:"token,omitempty"`
 	Subject    string `json:"subject,omitempty"`
+	// Single sign-on: what it takes to renew Token without asking the user again.
+	RefreshToken string    `json:"refresh_token,omitempty"`
+	ExpiresAt    time.Time `json:"expires_at,omitzero"`
+	Issuer       string    `json:"issuer,omitempty"`
+	ClientID     string    `json:"client_id,omitempty"`
 }
 
 // DefaultPath returns the config file location.
@@ -69,7 +75,7 @@ func Load(path string) (Config, error) {
 		cfg.BackendURL = v
 	}
 	if v := os.Getenv("COPILOT_TOKEN"); v != "" {
-		cfg.Token = v
+		cfg.Token, cfg.RefreshToken = v, ""
 	}
 	if cfg.BackendURL == "" {
 		cfg.BackendURL = DefaultBackendURL

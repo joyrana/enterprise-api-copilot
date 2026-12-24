@@ -44,6 +44,17 @@ paths:
               schema: {$ref: "#/components/schemas/TokenResponse"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/v1/auth/config:
+    get:
+      operationId: authConfig
+      summary: How clients sign in, and which environments they may offer.
+      security: []
+      responses:
+        "200":
+          description: Sign-in configuration (public, no secrets)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthConfig"}
   /api/v1/me:
     get:
       operationId: whoAmI
@@ -327,6 +338,18 @@ components:
         service: {type: string}
         version: {type: string}
         mode: {type: string}
+    AuthConfig:
+      type: object
+      required: [mode, environments, default_environment]
+      properties:
+        mode: {type: string, enum: [dev, oidc]}
+        issuer: {type: string, format: uri}
+        web_client_id: {type: string}
+        cli_client_id: {type: string}
+        scopes: {type: string}
+        audience: {type: string}
+        environments: {type: array, items: {type: string}, minItems: 1}
+        default_environment: {type: string}
     AuditEvent:
       type: object
       required: [timestamp, skill_id, side_effect, subject, environment, correlation_id, outcome]

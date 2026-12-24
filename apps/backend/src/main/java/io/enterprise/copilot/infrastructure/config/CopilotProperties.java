@@ -6,6 +6,7 @@
  */
 package io.enterprise.copilot.infrastructure.config;
 
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -16,13 +17,15 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param agent how the platform reaches the agent service
  * @param approval approval token settings
  * @param defaultEnvironment environment used when a request does not name one
+ * @param environments environments offered to users (the agent enforces its own allowlist)
  */
 @ConfigurationProperties(prefix = "copilot")
 public record CopilotProperties(
     @DefaultValue Auth auth,
     @DefaultValue Agent agent,
     @DefaultValue Approval approval,
-    @DefaultValue("sandbox") String defaultEnvironment) {
+    @DefaultValue("sandbox") String defaultEnvironment,
+    @DefaultValue("sandbox") List<String> environments) {
 
   /**
    * Caller authentication.
@@ -34,6 +37,7 @@ public record CopilotProperties(
    * @param devTokenEnabled whether {@code POST /api/v1/auth/dev-token} issues tokens (local only)
    * @param devUsers synthetic users as {@code subject:tenant:role+role,...}
    * @param oidcIssuerUri when set, tokens are verified against this OIDC issuer instead of the key
+   * @param oidc how clients sign in at that issuer and how its tokens are read
    */
   public record Auth(
       String tokenKey,
@@ -45,7 +49,8 @@ public record CopilotProperties(
               "alice:acme:developer,priya:acme:approver,vic:acme:viewer,root:acme:admin,"
                   + "gina:globex:developer")
           String devUsers,
-      String oidcIssuerUri) {
+      String oidcIssuerUri,
+      @DefaultValue Oidc oidc) {
 
     /**
      * Whether users sign in with an external identity provider.
@@ -56,6 +61,24 @@ public record CopilotProperties(
       return oidcIssuerUri != null && !oidcIssuerUri.isBlank();
     }
   }
+
+  /**
+   * The identity provider's public settings and the claims that carry tenant and roles.
+   *
+   * @param webClientId public client of the web app (authorization code with PKCE)
+   * @param cliClientId public client of the CLI (device authorization)
+   * @param scopes scopes both request
+   * @param tenantClaim path of the tenant claim, for example {@code org.id}
+   * @param rolesClaim path of the roles claim, for example {@code realm_access.roles}
+   * @param fixedTenant tenant of every user, for providers without a tenant claim
+   */
+  public record Oidc(
+      @DefaultValue("") String webClientId,
+      @DefaultValue("") String cliClientId,
+      @DefaultValue("openid profile offline_access") String scopes,
+      @DefaultValue("tenant_id") String tenantClaim,
+      @DefaultValue("roles") String rolesClaim,
+      @DefaultValue("") String fixedTenant) {}
 
   /**
    * Agent service connection.

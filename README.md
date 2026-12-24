@@ -6,7 +6,7 @@
 [![Go Build](https://github.com/joyrana/enterprise-api-copilot/actions/workflows/go-build.yml/badge.svg)](https://github.com/joyrana/enterprise-api-copilot/actions/workflows/go-build.yml)
 [![Frontend Build](https://github.com/joyrana/enterprise-api-copilot/actions/workflows/frontend-build.yml/badge.svg)](https://github.com/joyrana/enterprise-api-copilot/actions/workflows/frontend-build.yml)
 ![Python 3.12 | 3.13](https://img.shields.io/badge/python-3.12%20%7C%203.13-3776AB)
-![Go 1.22+](https://img.shields.io/badge/go-1.22%2B-00ADD8)
+![Go 1.24+](https://img.shields.io/badge/go-1.22%2B-00ADD8)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 ---
@@ -164,7 +164,7 @@ Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 | Tool | Needed for |
 |---|---|
 | Python 3.12 or 3.13 | AI service, sandbox, evaluations (required) |
-| Go 1.22+ | CLI |
+| Go 1.24+ | CLI |
 | Node.js 22+ | Web app client tests |
 | PostgreSQL 16+ with pgvector | Optional integration tests |
 | Apple Silicon Mac with [mlx-lm](https://github.com/ml-explore/mlx-lm) (`pip install mlx-lm`), running `mlx_lm.server --model mlx-community/Qwen3-4B-Instruct-2507-4bit --port 8000` | The LLM agent (required: without it, chat runs fail with "LLM unavailable") |

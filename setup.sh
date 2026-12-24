@@ -76,7 +76,7 @@ elif have go; then
   (cd apps/cli && go mod download && go build -o bin/copilot ./cmd/copilot)
   ok "built apps/cli/bin/copilot"
 else
-  warn "go not found, skipping (needs Go 1.22+)"
+  warn "go not found, skipping (needs Go 1.24+)"
 fi
 
 # ─── Backend ─────────────────────────────────────────────────────────────────

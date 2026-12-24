@@ -130,6 +130,15 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
             }
         )
 
+    async def auth_config(request: Request, _: Principal | None) -> Response:
+        return json(
+            {
+                "mode": "dev",
+                "environments": sorted(services.settings.environments),
+                "default_environment": config.default_environment,
+            }
+        )
+
     async def dev_token(request: Request, _: Principal | None) -> Response:
         body = await parse_body(request, _DevToken)
         user = config.dev_users.get(body.subject)
@@ -249,6 +258,7 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
         routes=[
             Route("/api/v1/health", endpoint(health, **public), methods=["GET"]),
             Route("/api/v1/auth/dev-token", endpoint(dev_token, **public), methods=["POST"]),
+            Route("/api/v1/auth/config", endpoint(auth_config, **public), methods=["GET"]),
             Route("/api/v1/me", endpoint(me, **secured), methods=["GET"]),
             Route("/api/v1/audit", endpoint(audit, **secured), methods=["GET"]),
             Route("/api/v1/skills", endpoint(skills, **secured), methods=["GET"]),

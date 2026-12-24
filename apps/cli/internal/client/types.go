@@ -131,3 +131,12 @@ type Conversation struct {
 	CreatedBy      string `json:"created_by,omitempty"`
 	Runs           []Run  `json:"runs"`
 }
+
+// AuthConfig is the platform's public sign-in configuration.
+type AuthConfig struct {
+	Mode         string   `json:"mode"`
+	Issuer       string   `json:"issuer"`
+	CLIClientID  string   `json:"cli_client_id"`
+	Scopes       string   `json:"scopes"`
+	Environments []string `json:"environments"`
+}
