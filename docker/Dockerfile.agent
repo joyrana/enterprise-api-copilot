@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1.9
+# The Python AI service (python -m ai.api agent). The same image runs the maintenance job
+# (python -m ai.maintenance) and, for development only, the synthetic sandbox gateway
+# (python -m sandbox).
+FROM python:3.13-slim-trixie AS builder
+
+COPY --from=ghcr.io/astral-sh/uv:0.10 /uv /bin/uv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+WORKDIR /app
+
+# Dependencies first: this layer changes only with the lockfile.
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --locked --no-install-project --extra postgres --extra telemetry
+
+FROM python:3.13-slim-trixie AS runtime
+
+LABEL org.opencontainers.image.title="Enterprise API Copilot Agent"
+LABEL org.opencontainers.image.description="LLM agent and skill runtime for Enterprise API Copilot"
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+LABEL org.opencontainers.image.source="https://github.com/joyrana/enterprise-api-copilot"
+
+# Security fixes published since the base image was built; pip is not needed at run time.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall -y pip \
+    && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin copilot
+
+WORKDIR /app
+COPY --from=builder /app/.venv /app/.venv
+COPY ai ai
+COPY skills skills
+COPY sandbox sandbox
+COPY deployment/policy deployment/policy
+
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/tmp
+USER 10001:10001
+EXPOSE 8001
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s CMD ["python", "-c", \
+  "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/internal/v1/health', timeout=4)"]
+
+CMD ["python", "-m", "ai.api", "agent", "--host", "0.0.0.0", "--port", "8001"]

@@ -34,8 +34,10 @@ WORKDIR /app
 
 COPY --from=builder --chown=nonroot:nonroot /workspace/target/*.jar app.jar
 
-EXPOSE 8080
+EXPOSE 8081
 
-ENV JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom"
+# Read by the JVM itself; the distroless image has no shell to expand JAVA_OPTS. For the same
+# reason there is no HEALTHCHECK: probe GET /actuator/health/liveness from outside.
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
 
 ENTRYPOINT ["java", "-jar", "app.jar"]

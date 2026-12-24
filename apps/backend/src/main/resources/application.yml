@@ -13,7 +13,7 @@ spring:
       fail-on-unknown-properties: true
 
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:api_copilot}
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:api_copilot}?sslmode=${POSTGRES_SSLMODE:prefer}
     username: ${POSTGRES_USER:api_copilot}
     password: ${POSTGRES_PASSWORD:}
     hikari:

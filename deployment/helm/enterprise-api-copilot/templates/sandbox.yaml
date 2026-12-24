@@ -1,0 +1,45 @@
+{{- if .Values.sandbox.enabled }}
+{{- $ctx := dict "root" . "component" "sandbox" }}
+{{- $name := printf "%s-sandbox" (include "copilot.name" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1 # its synthetic data lives in memory
+  selector:
+    matchLabels: {{- include "copilot.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "copilot.labels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {{- include "copilot.podSecurity" . | nindent 8 }}
+        runAsUser: 10001
+      containers:
+        - name: sandbox
+          image: {{ include "copilot.image" (dict "root" . "component" "agent") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [python, -m, sandbox, --host, 0.0.0.0, --port, "8090"]
+          securityContext: {{- include "copilot.containerSecurity" . | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8090 }
+          env:
+            - { name: SANDBOX_CLIENT_SECRET, value: {{ .Values.sandbox.clientSecret | quote }} }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+            limits: { memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "copilot.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 8090, targetPort: http }
+{{- end }}

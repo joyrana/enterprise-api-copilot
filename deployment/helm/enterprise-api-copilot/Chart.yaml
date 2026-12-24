@@ -1,28 +1,9 @@
 apiVersion: v2
 name: enterprise-api-copilot
-description: Enterprise API Copilot — Agentic AI Platform for Enterprise API Discovery, Testing, and Automation
+description: Governed AI agent for finding, testing and safely calling enterprise APIs
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
-maintainers:
-  - name: Enterprise API Copilot Team
-    email: team@enterprise-api-copilot.io
-    url: https://github.com/joyrana/enterprise-api-copilot
-keywords:
-  - ai
-  - api
-  - copilot
-  - langgraph
-  - enterprise
+version: 0.2.0
+appVersion: "0.3.0"
 home: https://github.com/joyrana/enterprise-api-copilot
 sources:
   - https://github.com/joyrana/enterprise-api-copilot
-dependencies:
-  - name: postgresql
-    version: "15.x.x"
-    repository: "https://charts.bitnami.com/bitnami"
-    condition: postgresql.enabled
-  - name: redis
-    version: "19.x.x"
-    repository: "https://charts.bitnami.com/bitnami"
-    condition: redis.enabled

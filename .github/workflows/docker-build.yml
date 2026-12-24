@@ -7,6 +7,11 @@ on:
     paths:
       - 'docker/**'
       - 'apps/**'
+      - 'ai/**'
+      - 'skills/**'
+      - 'sandbox/**'
+      - 'uv.lock'
+      - 'deployment/**'
 
 permissions:
   contents: read
@@ -19,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [backend, frontend, cli]
+        service: [agent, backend, frontend, cli]
 
     steps:
       - name: Checkout

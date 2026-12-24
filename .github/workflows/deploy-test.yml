@@ -1,0 +1,91 @@
+name: Deployment test
+
+# The real images, started the two documented ways: Docker Compose, and the Helm chart in a kind
+# cluster. Both must carry one approved write from the web server to the (synthetic) API.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "docker/**"
+      - "deployment/**"
+      - ".dockerignore"
+      - "uv.lock"
+      - "ai/**"
+      - "skills/**"
+      - "apps/backend/**"
+      - "apps/frontend/**"
+      - ".github/workflows/deploy-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Compose and Helm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SANDBOX_CLIENT_SECRET: ci-only-sandbox-secret
+      KEY: ci-only-key-0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compose up
+        run: |
+          printf 'SANDBOX_CLIENT_SECRET=%s\nCOPILOT_SERVICE_TOKEN_KEY=s-%s\nCOPILOT_APPROVAL_KEY=a-%s\nCOPILOT_PLATFORM_TOKEN_KEY=p-%s\n' \
+            "$SANDBOX_CLIENT_SECRET" "$KEY" "$KEY" "$KEY" > .env
+          docker compose --env-file .env -f docker/docker-compose.yml up -d --build
+          curl --retry 60 --retry-delay 2 --retry-all-errors -sf http://127.0.0.1:3000/api/v1/health
+      - name: One approved write through Compose
+        run: python3 deployment/ci/smoke.py http://127.0.0.1:3000
+      - name: Compose logs
+        if: failure()
+        run: docker compose --env-file .env -f docker/docker-compose.yml logs --tail 80
+      - name: Compose down
+        if: always()
+        run: docker compose --env-file .env -f docker/docker-compose.yml down -v
+
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: copilot
+      - name: Lint the chart
+        run: |
+          chart=deployment/helm/enterprise-api-copilot
+          if helm template x $chart >/dev/null 2>&1; then echo "missing values were accepted" >&2; exit 1; fi
+          helm lint $chart --set existingSecret=s,database.host=db,auth.issuer=https://idp.example.com
+          helm template x $chart --set existingSecret=s,database.host=db,auth.issuer=https://idp.example.com/realms/x \
+            --set agent.autoscaling.enabled=true,backend.autoscaling.enabled=true,ingress.enabled=true,ingress.host=copilot.example.com \
+            --set-file agent.policy=deployment/policy/default.yaml | kubectl apply --dry-run=server -f -
+      - name: Install the chart
+        run: |
+          for part in agent backend frontend; do
+            docker tag api-copilot/$part:local ci/$part:test
+            kind load docker-image ci/$part:test --name copilot
+          done
+          kubectl apply -f deployment/ci/postgres.yaml
+          kubectl create secret generic copilot-keys \
+            --from-literal=service-token-key="s-$KEY" --from-literal=approval-key="a-$KEY" \
+            --from-literal=platform-token-key="p-$KEY" --from-literal=postgres-password=ci-only-not-a-secret
+          kubectl rollout status deployment/postgres --timeout=120s
+          helm install demo deployment/helm/enterprise-api-copilot --wait --timeout 5m \
+            --set image.registry=ci,image.tag=test,existingSecret=copilot-keys \
+            --set database.host=postgres,database.sslmode=disable,auth.local=true \
+            --set writeEnvironments='{sandbox}' \
+            --set sandbox.enabled=true,sandbox.clientSecret="$SANDBOX_CLIENT_SECRET"
+      - name: One approved write through Kubernetes
+        run: |
+          kubectl port-forward service/demo-copilot-frontend 3000:80 &
+          curl --retry 20 --retry-delay 1 --retry-all-errors -sf http://127.0.0.1:3000/healthz
+          python3 deployment/ci/smoke.py http://127.0.0.1:3000
+      - name: The retention job runs
+        run: |
+          kubectl create job --from=cronjob/demo-copilot-retention retention-now
+          kubectl wait --for=condition=complete job/retention-now --timeout=90s
+      - name: Cluster state
+        if: failure()
+        run: |
+          kubectl get pods -o wide
+          kubectl describe pods | tail -120
+          for d in agent backend frontend sandbox; do echo "== $d"; kubectl logs deployment/demo-copilot-$d --tail 60 || true; done

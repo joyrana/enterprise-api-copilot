@@ -1,0 +1,56 @@
+# Rendered at start by the nginx image (envsubst). BACKEND_URL is the platform API;
+# CSP_CONNECT_SRC the origin of the identity provider (empty for local sign-in).
+# Proxying /api keeps the browser on one origin: no CORS, no API address in the bundle.
+
+server_tokens off;
+
+server {
+    listen 3000;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    gzip on;
+    gzip_types text/css application/json application/javascript text/javascript image/svg+xml;
+    gzip_min_length 1000;
+
+    # add_header in a location replaces the inherited ones, so every location includes these.
+    include /etc/nginx/snippets/security-headers.conf;
+
+    location /api/ {
+        proxy_pass ${BACKEND_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 64k;
+        # Event streams: pass bytes on at once and stay open while a run executes.
+        proxy_buffering off;
+        gzip off;
+        proxy_read_timeout 900s;
+    }
+
+    # Only the public API is reachable through the web server.
+    location /actuator { return 404; }
+
+    # Vite puts a content hash in these names, so they never change.
+    location /assets/ {
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        try_files $uri =404;
+    }
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "OK";
+    }
+
+    location / {
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri /index.html;
+    }
+}

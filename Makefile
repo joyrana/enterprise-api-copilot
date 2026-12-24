@@ -92,16 +92,16 @@ fmt: fmt-backend fmt-frontend fmt-cli fmt-python ## Format all code
 
 # ─── Docker ──────────────────────────────────────────────────────────────────
 docker-up: ## Start all services with Docker Compose
-	docker compose -f docker/docker-compose.yml up -d
+	docker compose --env-file .env -f docker/docker-compose.yml up -d
 
 docker-down: ## Stop all services
-	docker compose -f docker/docker-compose.yml down
+	docker compose --env-file .env -f docker/docker-compose.yml down
 
 docker-logs: ## Tail logs from all services
-	docker compose -f docker/docker-compose.yml logs -f
+	docker compose --env-file .env -f docker/docker-compose.yml logs -f
 
 docker-build: ## Build all Docker images
-	docker compose -f docker/docker-compose.yml build
+	docker compose --env-file .env -f docker/docker-compose.yml build
 
 # ─── Dev ─────────────────────────────────────────────────────────────────────
 setup: ## Install all dependencies and create .env (./setup.sh)
