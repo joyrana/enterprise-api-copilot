@@ -126,21 +126,23 @@ class HttpAgentGatewayTest {
 
   @Test
   void retryAfterAndEmptyBodiesAreParsed() {
-    AgentGateway.Response busy = gateway().send("GET", "/busy", Map.of(), CALLER, null);
+    AgentGateway.Response busy = gateway().send("GET", "/internal/v1/busy", Map.of(), CALLER, null);
     assertThat(busy.status()).isEqualTo(429);
     assertThat(busy.retryAfterSeconds()).isEqualTo(9);
     assertThat(busy.ok()).isFalse();
-    AgentGateway.Response empty = gateway().send("GET", "/empty", Map.of(), CALLER, null);
+    AgentGateway.Response empty =
+        gateway().send("GET", "/internal/v1/empty", Map.of(), CALLER, null);
     assertThat(empty.body()).isNull();
   }
 
   @Test
   void anInvalidAgentBodyAndAnUnreachableAgentAreBadGateway() {
-    assertThatThrownBy(() -> gateway().send("GET", "/garbage", Map.of(), CALLER, null))
+    assertThatThrownBy(() -> gateway().send("GET", "/internal/v1/garbage", Map.of(), CALLER, null))
         .isInstanceOfSatisfying(
             ApiException.class, e -> assertThat(e.getCode()).isEqualTo("AGENT_INVALID_RESPONSE"));
     assertThatThrownBy(
-            () -> gateway("http://127.0.0.1:1").send("GET", "/x", Map.of(), CALLER, null))
+            () ->
+                gateway("http://127.0.0.1:1").send("GET", "/internal/v1/x", Map.of(), CALLER, null))
         .isInstanceOfSatisfying(
             ApiException.class, e -> assertThat(e.getCode()).isEqualTo("AGENT_UNAVAILABLE"));
   }
@@ -153,7 +155,20 @@ class HttpAgentGatewayTest {
         .isEqualTo("id: 1\nevent: created\ndata: {}\n\n");
     assertThat(seenLastEventId.get()).isEqualTo("4");
     assertThatThrownBy(
-            () -> gateway().stream("/nostream", CALLER, null, new ByteArrayOutputStream()))
+            () ->
+                gateway().stream(
+                    "/internal/v1/nostream", CALLER, null, new ByteArrayOutputStream()))
         .hasMessageContaining("HTTP 404");
+  }
+
+  @Test
+  void requestsCanOnlyGoToInternalEndpointsOfTheConfiguredAgent() {
+    for (String path :
+        java.util.List.of(
+            "/other", "@evil.example/internal/v1/x", "/internal/v1/../admin", "/internal/v1//x")) {
+      assertThatThrownBy(() -> gateway().send("GET", path, Map.of(), CALLER, null))
+          .isInstanceOfSatisfying(
+              ApiException.class, e -> assertThat(e.getCode()).isEqualTo("RESOURCE_NOT_FOUND"));
+    }
   }
 }
