@@ -37,6 +37,9 @@ class Entities(BaseModel):
     operation_hint: str | None = None
     status_filter: str | None = None
     refund_reason: str | None = None
+    # Values the user named themselves ("invoice_id = INV-7", or a JSON object), for the fields
+    # of any API. Bound only to a field of exactly that name.
+    named: dict[str, Any] = Field(default_factory=dict)
 
 
 class IntentResult(BaseModel):
@@ -221,6 +224,8 @@ def for_storage(state: RunState) -> RunState:
     copy.events = [RunEvent(kind=e.kind, detail=redact(e.detail)) for e in state.events]
     if copy.intent is not None and copy.intent.entities.jwt:
         copy.intent.entities.jwt = REDACTED
+    if copy.intent is not None:
+        copy.intent.entities.named = redact(copy.intent.entities.named)
     for index, step in enumerate(copy.plan.steps if copy.plan else []):
         if index < state.cursor or step.skill_id not in _WRITE_SKILLS:
             step.arguments = redact(step.arguments)

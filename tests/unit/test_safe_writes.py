@@ -137,11 +137,9 @@ async def test_two_replicas_send_an_approved_write_once(open_store: OpenStore) -
 async def test_automatic_retry_only_when_the_api_deduplicates(declared: bool) -> None:
     h = build_harness()
     wire = lossy(h, lose=3)
-    op, tenant = h.services.catalog._ops["createPayment"]
-    h.services.catalog._ops["createPayment"] = (
-        op if declared else op.model_copy(update={"parameters": []}),
-        tenant,
-    )
+    shared = h.services.catalog._shared
+    if not declared:
+        shared["createPayment"] = shared["createPayment"].model_copy(update={"parameters": []})
     args = {
         "operation_id": "createPayment",
         "body": {"amount": 10000, "currency": "INR", "customer_id": "cust_acm0001"},

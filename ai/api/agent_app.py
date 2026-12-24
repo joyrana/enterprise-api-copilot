@@ -24,8 +24,9 @@ from ai.api.audit import list_audit
 from ai.api.auth import TokenAuthority
 from ai.api.catalog import CatalogApi
 from ai.api.http import ApiProblemError, endpoint, json, parse_body
-from ai.api.platform_app import assert_principal
+from ai.api.http import require_principal as assert_principal
 from ai.api.runs import RunService, RunView
+from ai.api.specs import SpecRegistry, combined_lifespan, spec_routes
 from ai.api.sse import stream_run
 from ai.bootstrap import Services
 from ai.models.base import model_reachable
@@ -78,11 +79,16 @@ def create_agent_app(
     catalog = CatalogApi(services, default_environment)
     runs = RunService(
         Orchestrator(
-            services.runtime, llm=services.llm, checkpoints=store, telemetry=services.telemetry
+            services.runtime,
+            llm=services.llm,
+            checkpoints=store,
+            telemetry=services.telemetry,
+            catalog=services.catalog,
         ),
         store,
         policy=services.policy,
     )
+    specs = SpecRegistry(services)
 
     async def health(request: Request, _: Principal | None) -> Response:
         return json({"status": "UP", "skills": len(services.registry)})
@@ -247,6 +253,7 @@ def create_agent_app(
                 endpoint(resume, authority=authority),
                 methods=["POST"],
             ),
+            *spec_routes(services, specs, authority, "/internal/v1"),
         ],
-        lifespan=runs.lifespan,
+        lifespan=lambda _: combined_lifespan(runs, specs),
     )

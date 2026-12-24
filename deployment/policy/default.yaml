@@ -19,6 +19,7 @@ roles:
     - approval:grant
     - runs:read:all
     - audit:read
+    - apis:manage
 environments:
   # In production only admins may propose writes (and a second person still approves them).
   production:

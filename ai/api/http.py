@@ -58,14 +58,20 @@ def error(request: Request, rid: str, status: int, code: str, message: str) -> J
     return JSONResponse(body, status_code=status, headers={"X-Request-Id": rid})
 
 
-async def parse_body(request: Request, model: type[M]) -> M:
+def require_principal(principal: Principal | None) -> Principal:
+    if principal is None:  # endpoint() guarantees this for secured routes
+        raise ApiProblemError(401, "UNAUTHENTICATED", "authentication required")
+    return principal
+
+
+async def parse_body(request: Request, model: type[M], *, limit: int = MAX_BODY_BYTES) -> M:
     length = request.headers.get("content-length")
-    if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+    if length and length.isdigit() and int(length) > limit:
         raise ApiProblemError(413, "PAYLOAD_TOO_LARGE", "request body too large")
     raw = b""
     async for chunk in request.stream():  # chunked bodies have no declared length
         raw += chunk
-        if len(raw) > MAX_BODY_BYTES:
+        if len(raw) > limit:
             raise ApiProblemError(413, "PAYLOAD_TOO_LARGE", "request body too large")
     try:
         return model.model_validate_json(raw or b"{}")

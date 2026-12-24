@@ -74,6 +74,11 @@ Commands:
   conversations new                  Start a conversation (earlier turns give follow-ups context)
   api search QUERY... [--limit N]    Search the API catalog
   api describe OPERATION_ID          Show an operation's auth, scopes and schema
+  specs list                         List API descriptions your organisation can use
+  specs publish API_ID FILE [--check]  Publish an OpenAPI 3 file (--check only validates)
+  specs history API_ID               List the revisions of an API description
+  specs restore API_ID REVISION      Go back to an earlier revision
+  specs remove API_ID [--yes]        Withdraw an API
   runs list [--status S] [--limit N] List runs in your tenant
   runs get RUN_ID                    Show a run and its timeline
   runs approve RUN_ID [--yes]        Approve the exact pending action
@@ -167,6 +172,11 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) (int, err
 		return a.sub(ctx, "runs", args, map[string]func(context.Context, []string) (int, error){
 			"list": a.runsList, "get": a.runsGet, "approve": a.runsApprove, "reject": a.runsReject,
 			"clarify": a.runsClarify,
+		})
+	case "specs":
+		return a.sub(ctx, "specs", args, map[string]func(context.Context, []string) (int, error){
+			"list": a.specsList, "publish": a.specsPublish, "history": a.specsHistory,
+			"restore": a.specsRestore, "remove": a.specsRemove,
 		})
 	case "conversations":
 		return a.sub(ctx, "conversations", args, map[string]func(context.Context, []string) (int, error){"new": a.conversationsNew})

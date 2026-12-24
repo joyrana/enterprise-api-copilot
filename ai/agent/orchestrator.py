@@ -80,6 +80,7 @@ from ai.models.base import (
 from ai.models.limiter import ModelBusyError
 from ai.models.observe import drain_queue_wait, llm_scope
 from ai.telemetry import Telemetry
+from skills.api.catalog import ApiCatalog
 from skills.runtime.contracts import InvocationContext, Principal, SkillResult
 from skills.runtime.errors import SkillErrorCode
 from skills.runtime.idempotency import UNRESOLVED, WriteStatus
@@ -264,8 +265,10 @@ class Orchestrator:
         checkpoints: CheckpointStore | None = None,
         budget: RunBudget | None = None,
         telemetry: Telemetry | None = None,
+        catalog: ApiCatalog | None = None,
     ) -> None:
         self.runtime = runtime
+        self.catalog = catalog
         self.llm = llm
         self.classifier: IntentClassifier = classifier or (
             LLMIntentClassifier(llm) if llm is not None else RuleBasedIntentClassifier()
@@ -380,9 +383,14 @@ class Orchestrator:
             )
         with self.telemetry.span("agent.run", **{"copilot.run_id": state.run_id}) as span:
             agentic = self.step_planner is not None
+            vocabulary = (
+                self.catalog.vocabulary(state.principal.tenant_id) if self.catalog else None
+            )
             try:
                 if isinstance(self.classifier, LLMIntentClassifier):
-                    state.intent = await self.classifier.aclassify(query, context)
+                    state.intent = await self.classifier.aclassify(query, context, vocabulary)
+                elif isinstance(self.classifier, RuleBasedIntentClassifier):
+                    state.intent = await self.classifier.aclassify(query, vocabulary)
                 else:
                     state.intent = await self.classifier.aclassify(query)
             except ModelBusyError:
@@ -503,6 +511,7 @@ class Orchestrator:
             for name in ("payment_id", "customer_id", "order_id", "amount_minor", "currency"):
                 if getattr(typed, name) is not None:
                     setattr(state.intent.entities, name, getattr(typed, name))
+            state.intent.entities.named.update(typed.named)
         state.status = RunStatus.RUNNING
         state.settled = False
         state.missing_fields = []

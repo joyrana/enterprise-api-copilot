@@ -66,7 +66,12 @@ spec:
             - { name: COPILOT_LLM_BASE_URL, value: {{ .Values.agent.llm.baseUrl | quote }} }
             - { name: COPILOT_LLM_MODEL, value: {{ .Values.agent.llm.model | quote }} }
             - { name: COPILOT_LLM_CONCURRENCY, value: {{ .Values.agent.llm.concurrency | quote }} }
+            {{- with .Values.apiPaths }}
+            - { name: COPILOT_API_PATHS, value: {{ toJson . | quote }} }
+            {{- end }}
             {{- if .Values.sandbox.enabled }}
+            - { name: COPILOT_SPECS_DIR, value: sandbox/specs }
+            - { name: COPILOT_DOCS_DIR, value: sandbox/docs }
             - { name: COPILOT_GATEWAY_SANDBOX_BASE_URL, value: "http://{{ include "copilot.name" . }}-sandbox:8090" }
             - { name: COPILOT_GATEWAY_SANDBOX_TOKEN_URL, value: "http://{{ include "copilot.name" . }}-sandbox:8090/oauth/token" }
             - { name: COPILOT_GATEWAY_SANDBOX_CLIENT_ID, value: acme-sandbox-app }

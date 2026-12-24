@@ -24,7 +24,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * Gives every request an id (echoing a well-formed {@code X-Request-Id}) and rejects bodies over 64
- * KiB before they are read.
+ * KiB (3 MB for API descriptions) before they are read.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -35,6 +35,9 @@ public class PlatformRequestFilter extends OncePerRequestFilter {
 
   /** Largest accepted request body. */
   public static final long MAX_BODY_BYTES = 64L * 1024;
+
+  /** Largest accepted API description ({@code PUT /api/v1/api-specs/{apiId}}), as JSON. */
+  public static final long MAX_SPEC_BODY_BYTES = 3_000_000;
 
   private static final Pattern WELL_FORMED = Pattern.compile("^[A-Za-z0-9._-]{8,64}$");
 
@@ -60,9 +63,13 @@ public class PlatformRequestFilter extends OncePerRequestFilter {
             : "req_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     request.setAttribute(REQUEST_ID, id);
     response.setHeader("X-Request-Id", id);
+    boolean publishing =
+        "PUT".equals(request.getMethod())
+            && request.getRequestURI().startsWith("/api/v1/api-specs/");
+    long limit = publishing ? MAX_SPEC_BODY_BYTES : MAX_BODY_BYTES;
     // A chunked body declares no length, so it cannot be bounded before it is read.
     boolean chunked = request.getHeader("Transfer-Encoding") != null;
-    if (chunked || request.getContentLengthLong() > MAX_BODY_BYTES) {
+    if (chunked || request.getContentLengthLong() > limit) {
       response.setStatus(chunked ? 411 : 413);
       response.setContentType(MediaType.APPLICATION_JSON_VALUE);
       mapper.writeValue(

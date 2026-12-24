@@ -114,6 +114,93 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ApiOperation"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/v1/api-specs:
+    get:
+      operationId: listApiSpecs
+      description: API descriptions the caller's tenant can use, its own and the shared ones.
+      responses:
+        "200":
+          description: API descriptions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApiSpecList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/v1/api-specs/{apiId}:
+    get:
+      operationId: getApiSpec
+      description: Every revision of one of the tenant's own API descriptions, newest first.
+      parameters:
+        - {name: apiId, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}}
+      responses:
+        "200":
+          description: Revisions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApiSpecRevisions"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      operationId: publishApiSpec
+      description: >-
+        Publishes an OpenAPI 3 document as a new revision. Needs `apis:manage`. The tenant may
+        only describe gateway paths it was given. Publishing the active document again changes
+        nothing. `dry_run=true` only checks. Problems are listed in the error message.
+      parameters:
+        - {name: apiId, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}}
+        - {name: dry_run, in: query, schema: {type: boolean, default: false}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ApiSpecPublish"}
+      responses:
+        "200":
+          description: Published, or checked
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApiSpecReport"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "411": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: removeApiSpec
+      description: Withdraws the API. Its revisions stay and can be restored. Needs `apis:manage`.
+      parameters:
+        - {name: apiId, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}}
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApiSpecRemoved"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/api-specs/{apiId}/restore:
+    post:
+      operationId: restoreApiSpec
+      description: Makes an earlier revision the active one. Needs `apis:manage`.
+      parameters:
+        - {name: apiId, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ApiSpecRestore"}
+      responses:
+        "200":
+          description: Revisions
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ApiSpecRevisions"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/v1/audit:
     get:
       operationId: listAudit
@@ -367,6 +454,60 @@ components:
         approval_id: {type: [string, "null"]}
         approver: {type: [string, "null"]}
         arguments: {type: object, description: Redacted}
+    ApiSpec:
+      type: object
+      required: [api_id, title, version, operations, scope]
+      properties:
+        api_id: {type: string}
+        title: {type: string}
+        version: {type: string, description: info.version of the document}
+        operations: {type: integer}
+        scope: {type: string, enum: [tenant, shared]}
+        revision: {type: integer, minimum: 1}
+        active: {type: boolean}
+        sha256: {type: string}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+    ApiSpecList:
+      type: object
+      required: [specs]
+      properties:
+        specs: {type: array, items: {$ref: "#/components/schemas/ApiSpec"}}
+    ApiSpecRevisions:
+      type: object
+      required: [api_id, revisions]
+      properties:
+        api_id: {type: string}
+        revisions: {type: array, items: {$ref: "#/components/schemas/ApiSpec"}}
+    ApiSpecPublish:
+      type: object
+      additionalProperties: false
+      required: [document]
+      properties:
+        document: {type: string, minLength: 1, maxLength: 2000000, description: OpenAPI 3 as YAML or JSON}
+    ApiSpecRestore:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: {type: integer, minimum: 1}
+    ApiSpecReport:
+      type: object
+      required: [api_id, title, version, operations, revision, published, warnings]
+      properties:
+        api_id: {type: string}
+        title: {type: string}
+        version: {type: string}
+        operations: {type: integer}
+        revision: {type: [integer, "null"], description: The active revision; null for a dry run}
+        published: {type: boolean}
+        warnings: {type: array, items: {type: string}}
+    ApiSpecRemoved:
+      type: object
+      required: [api_id, removed]
+      properties:
+        api_id: {type: string}
+        removed: {type: boolean}
     AuditPage:
       type: object
       required: [events]

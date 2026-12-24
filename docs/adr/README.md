@@ -15,6 +15,7 @@
 | [ADR-0011](ADR-0011.md) | LLM-driven agent with code-enforced guardrails | Accepted |
 | [ADR-0012](ADR-0012.md) | Spring Boot platform API in front of the agent service | Accepted |
 | [ADR-0013](ADR-0013.md) | File-based policy engine, run visibility and second approver | Accepted |
+| [ADR-0014](ADR-0014.md) | Tenants publish their own API descriptions | Accepted |
 
 Each ADR records context, decision, alternatives, trade-offs and consequences. To change a
 decision, add a new ADR that supersedes the old one; do not rewrite history.

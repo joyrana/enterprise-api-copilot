@@ -321,6 +321,45 @@ def test_runs_are_visible_to_their_requester_and_to_approvers(
     assert CONTRACT.check(stream).status_code == 404
 
 
+SPEC = """
+openapi: 3.1.0
+info: {title: Billing API, version: "1.0"}
+paths:
+  /billing/invoices:
+    get: {operationId: OPERATION, summary: List invoices, responses: {"200": {description: ok}}}
+"""
+
+
+def test_publishing_api_descriptions(env: tuple[TestClient, Harness]) -> None:
+    client, _ = env
+    admin, alice, gina = (login(client, u) for u in ("root", "alice", "gina"))
+    base = "/api/v1/api-specs"
+
+    def put(token: str, api: str, op: str, **kw: Any) -> httpx.Response:
+        body = {"document": SPEC.replace("OPERATION", op)}
+        return call(client, "PUT", f"{base}/{api}", token, json=body, **kw)
+
+    assert put(alice, "billing", "listInvoices").status_code == 403
+    assert put(admin, "billing", "createPayment").json()["code"] == "INVALID_SPEC"
+    check = put(admin, "billing", "listInvoices", params={"dry_run": "true"}).json()
+    assert (check["published"], check["revision"]) == (False, None)
+    assert put(admin, "billing", "listInvoices").json()["revision"] == 1
+    assert put(admin, "billing", "listAllInvoices").json()["revision"] == 2
+    assert call(client, "GET", "/api/v1/apis/listAllInvoices", alice).status_code == 200
+    assert call(client, "GET", "/api/v1/apis/listAllInvoices", gina).status_code == 404
+    listed = call(client, "GET", base, alice).json()["specs"]
+    assert {s["scope"] for s in listed} == {"tenant", "shared"}
+    call(client, "POST", f"{base}/billing/restore", admin, json={"revision": 1})
+    revisions = call(client, "GET", f"{base}/billing", admin).json()["revisions"]
+    assert [r["active"] for r in revisions] == [False, True]
+    assert call(client, "GET", f"{base}/unknown", admin).status_code == 404
+    assert call(client, "DELETE", f"{base}/billing", admin).json()["removed"] is True
+    # Larger than any other endpoint accepts.
+    body = {"document": SPEC.replace("OPERATION", "listInvoices") + "# " + "x" * 200_000}
+    assert call(client, "PUT", f"{base}/billing", admin, json=body).status_code == 200
+    assert call(client, "DELETE", f"{base}/billing", admin).status_code == 200
+
+
 def test_nobody_approves_their_own_write_and_the_audit_trail_shows_it(
     env: tuple[TestClient, Harness],
 ) -> None:
