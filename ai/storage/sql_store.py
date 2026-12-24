@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ai.agent.contracts import RunState
+from ai.agent.contracts import RunState, for_storage
 from ai.agent.conversations import Conversation
 from skills.runtime.contracts import SkillResult
 from skills.runtime.idempotency import Claim, IdempotencyRecord, UnresolvedWrite, WriteStatus
@@ -225,7 +225,7 @@ class SqlRuntimeStore:
                     state.status.value,
                     _created_at(state),
                     self._clock(),
-                    state.model_dump_json(),
+                    for_storage(state).model_dump_json(),
                 ),
             )
 

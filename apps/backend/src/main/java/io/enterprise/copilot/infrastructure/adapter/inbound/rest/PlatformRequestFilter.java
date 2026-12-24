@@ -60,14 +60,16 @@ public class PlatformRequestFilter extends OncePerRequestFilter {
             : "req_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     request.setAttribute(REQUEST_ID, id);
     response.setHeader("X-Request-Id", id);
-    if (request.getContentLengthLong() > MAX_BODY_BYTES) {
-      response.setStatus(413);
+    // A chunked body declares no length, so it cannot be bounded before it is read.
+    boolean chunked = request.getHeader("Transfer-Encoding") != null;
+    if (chunked || request.getContentLengthLong() > MAX_BODY_BYTES) {
+      response.setStatus(chunked ? 411 : 413);
       response.setContentType(MediaType.APPLICATION_JSON_VALUE);
       mapper.writeValue(
           response.getOutputStream(),
           ApiErrorResponse.builder()
-              .code("PAYLOAD_TOO_LARGE")
-              .message("request body too large")
+              .code(chunked ? "LENGTH_REQUIRED" : "PAYLOAD_TOO_LARGE")
+              .message(chunked ? "Content-Length is required" : "request body too large")
               .requestId(id)
               .path(request.getRequestURI())
               .timestamp(Instant.now())

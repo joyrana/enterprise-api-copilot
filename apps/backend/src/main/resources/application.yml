@@ -3,7 +3,8 @@ spring:
     name: copilot-platform-spring
 
   profiles:
-    active: ${APP_ENV:local}
+    # No default: development sign-in exists only in the explicitly chosen "local" profile.
+    active: ${APP_ENV:}
 
   jackson:
     default-property-inclusion: non_null

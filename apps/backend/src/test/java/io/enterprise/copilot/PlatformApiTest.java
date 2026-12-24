@@ -225,6 +225,17 @@ class PlatformApiTest {
         .isEqualTo(generated);
   }
 
+  @Test
+  void aBodyWithoutADeclaredLengthIsRefused() throws Exception {
+    mvc.perform(
+            post("/api/v1/auth/dev-token")
+                .header("Transfer-Encoding", "chunked")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"subject\":\"priya\"}"))
+        .andExpect(status().is(411))
+        .andExpect(jsonPath("$.code").value("LENGTH_REQUIRED"));
+  }
+
   // ── runs ──────────────────────────────────────────────────────────────────
 
   @Test

@@ -118,7 +118,7 @@ public class SecurityConfig {
     CopilotProperties.Auth auth = properties.auth();
     JwtDecoder decoder;
     NimbusJwtDecoder local = null;
-    if (auth.oidcIssuerUri() != null && !auth.oidcIssuerUri().isBlank()) {
+    if (auth.usesOidc()) {
       decoder = JwtDecoders.fromIssuerLocation(auth.oidcIssuerUri());
       if (decoder instanceof NimbusJwtDecoder nimbus) {
         nimbus.setJwtValidator(validators(auth, auth.oidcIssuerUri()));

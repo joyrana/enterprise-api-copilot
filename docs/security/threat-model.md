@@ -73,6 +73,7 @@ Status: **I** = implemented and tested in this repo; **P** = planned; **B** = bl
 - The default model runs locally (mlx-lm), so no data leaves the machine; the Anthropic adapter is opt-in and its provider terms are not assessed. Secret masking is pattern-based and lossy, so a credential with an unknown shape can still reach a provider.
 - A 4B model is wrong or malformed some of the time. That costs usefulness (retries, refused steps, a clarification), never authorization — but the approval summary a human reads is the last check on a grounded-but-wrong value.
 - The model limiter is per process. Several agent replicas multiply the allowed concurrency; per-tenant quotas are not built.
-- The Spring backend's dev-token endpoint is off unless `copilot.auth.dev-token-enabled` is set (the `local` profile); production must configure `copilot.auth.oidc-issuer-uri`.
+- The Spring backend has no default profile. Outside `local`/`test` it refuses to start with development sign-in enabled or without `COPILOT_OIDC_ISSUER_URI` (`SecureStartupCheck`).
+- Credentials pasted by a user are masked before a run is written to storage (`for_storage`). The exact arguments of a pending write are kept, because the approval is bound to their hash.
 - Service tokens use a shared HS256 secret; production should use asymmetric keys or mTLS.
 - The local platform facade's dev-token endpoint is only safe because the facade refuses to run outside local/test mode.
