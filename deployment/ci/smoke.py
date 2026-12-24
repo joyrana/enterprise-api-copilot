@@ -21,7 +21,8 @@ def call(method: str, path: str, token: str = "", body: Any = None) -> tuple[int
         BASE + path,
         method=method,
         data=None if body is None else json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+        headers={"Content-Type": "application/json"}
+        | ({"Authorization": f"Bearer {token}"} if token else {}),
     )
     try:
         with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
