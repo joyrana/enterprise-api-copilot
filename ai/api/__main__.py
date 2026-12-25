@@ -21,6 +21,7 @@ import uvicorn
 from ai.api.agent_app import create_agent_app
 from ai.api.platform_app import PlatformConfig, create_platform_app
 from ai.bootstrap import Settings, build_services
+from ai.telemetry import TraceLogFilter, configure_export
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -29,7 +30,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=None)
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s [%(trace)s] %(message)s"
+    )
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(TraceLogFilter())
+    if configure_export():
+        logging.getLogger("copilot").info("exporting traces over OTLP")
 
     settings = Settings.from_env()
     if settings.state_db is None:

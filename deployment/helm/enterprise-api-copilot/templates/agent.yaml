@@ -83,6 +83,9 @@ spec:
             - { name: COPILOT_GATEWAY_SANDBOX_KIND, value: sandbox }
             - { name: COPILOT_GATEWAY_SANDBOX_INSECURE_LOCAL, value: "true" }
             {{- end }}
+            {{- with .Values.monitoring.otlpEndpoint }}
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ . | quote }} }
+            {{- end }}
             {{- range $k, $v := .Values.agent.env }}
             - { name: {{ $k }}, value: {{ $v | quote }} }
             {{- end }}

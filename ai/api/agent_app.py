@@ -29,6 +29,8 @@ from ai.api.runs import RunService, RunView
 from ai.api.specs import SpecRegistry, combined_lifespan, spec_routes
 from ai.api.sse import stream_run
 from ai.bootstrap import Services
+from ai.metrics import CONTENT_TYPE_LATEST, watch
+from ai.metrics import render as render_metrics
 from ai.models.base import model_reachable
 from skills.runtime.contracts import Principal
 
@@ -90,9 +92,20 @@ def create_agent_app(
         limits=services.limits,
     )
     specs = SpecRegistry(services)
+    watch(
+        services.state.open_runs if services.state else None,
+        getattr(services.llm, "limiter", None),
+    )
 
     async def health(request: Request, _: Principal | None) -> Response:
         return json({"status": "UP", "skills": len(services.registry)})
+
+    async def metrics(request: Request) -> Response:
+        # Like the health endpoints without a token: internal port, and no tenant data.
+        return Response(
+            await asyncio.to_thread(render_metrics),
+            headers={"Content-Type": CONTENT_TYPE_LATEST},
+        )
 
     async def ready(request: Request, _: Principal | None) -> Response:
         """Can this process take work? The model is reported, but only the database decides:
@@ -208,6 +221,7 @@ def create_agent_app(
     return Starlette(
         routes=[
             Route("/internal/v1/health", endpoint(health, authority=None), methods=["GET"]),
+            Route("/metrics", metrics, methods=["GET"]),
             Route("/internal/v1/ready", endpoint(ready, authority=None), methods=["GET"]),
             Route("/internal/v1/runs", endpoint(start, authority=authority), methods=["POST"]),
             Route("/internal/v1/runs", endpoint(list_runs, authority=authority), methods=["GET"]),

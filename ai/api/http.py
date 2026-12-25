@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -26,6 +27,7 @@ from ai.api.runs import (
     RunNotFoundError,
     ShuttingDownError,
 )
+from ai.metrics import HTTP, REFUSED
 from ai.models.limiter import ModelBusyError
 from ai.storage.limits import QuotaExceededError
 from ai.telemetry import parse_traceparent, trace_scope
@@ -90,10 +92,18 @@ def endpoint(
     """Wrap a handler with request IDs, optional bearer auth and error mapping."""
 
     async def wrapped(request: Request) -> Response:
-        with trace_scope(parse_traceparent(request.headers.get("traceparent"))) as trace:
+        path = getattr(request.scope.get("route"), "path", "unknown")
+        started = time.perf_counter()
+        parent = parse_traceparent(request.headers.get("traceparent"))
+        attributes = {"http.request.method": request.method, "http.route": path}
+        with trace_scope(parent, f"{request.method} {path}", **attributes) as trace:
             response = await _handle(request)
             response.headers["traceparent"] = trace.traceparent()
-            return response
+        # For an event stream this is the time to the first byte.
+        HTTP.labels(request.method, path, str(response.status_code)).observe(
+            time.perf_counter() - started
+        )
+        return response
 
     async def _handle(request: Request) -> Response:
         rid = request_id(request)
@@ -110,14 +120,17 @@ def endpoint(
         except ApiProblemError as exc:
             return error(request, rid, exc.status, exc.code, exc.message)
         except ModelBusyError as exc:
+            REFUSED.labels("MODEL_BUSY").inc()
             busy = error(request, rid, 429, "MODEL_BUSY", str(exc))
             busy.headers["Retry-After"] = str(exc.retry_after_s)
             return busy
         except QuotaExceededError as exc:
+            REFUSED.labels(exc.code).inc()
             refused = error(request, rid, 429, exc.code, str(exc))
             refused.headers["Retry-After"] = str(exc.retry_after_s)
             return refused
         except ShuttingDownError as exc:
+            REFUSED.labels("SHUTTING_DOWN").inc()
             restarting = error(request, rid, 503, "SHUTTING_DOWN", str(exc))
             restarting.headers["Retry-After"] = "5"
             return restarting

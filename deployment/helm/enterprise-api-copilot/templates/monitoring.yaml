@@ -1,0 +1,28 @@
+{{- if .Values.monitoring.enabled }}
+{{- range $component, $endpoint := dict "agent" (dict "port" "http" "path" "/metrics") "backend" (dict "port" "management" "path" "/actuator/prometheus") }}
+{{- $ctx := dict "root" $ "component" $component }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "copilot.name" $ }}-{{ $component }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+    {{- with $.Values.monitoring.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels: {{- include "copilot.selector" $ctx | nindent 6 }}
+  endpoints:
+    - port: {{ $endpoint.port }}
+      path: {{ $endpoint.path }}
+      relabelings:
+        # The alerts and the dashboard select on this.
+        - { targetLabel: job, replacement: copilot-{{ $component }} }
+---
+{{- end }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "copilot.name" . }}
+  labels: {{- include "copilot.labels" (dict "root" . "component" "common") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec: {{- .Files.Get "files/alerts.yml" | nindent 2 }}
+{{- end }}

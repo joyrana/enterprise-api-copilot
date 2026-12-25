@@ -73,6 +73,7 @@ services:
       # COPILOT_LLM_BASE_URL=http://host.docker.internal:8000
       COPILOT_LLM_PROVIDER: ${COMPOSE_LLM_PROVIDER:-none}
       COPILOT_LLM_BASE_URL: ${COMPOSE_LLM_BASE_URL:-http://host.docker.internal:8000}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${COMPOSE_OTLP_ENDPOINT:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
     stop_grace_period: 40s # running runs get time to finish
     read_only: true
@@ -130,12 +131,13 @@ services:
   # ─── Observability ───────────────────────────────────────────────────────
 
   prometheus:
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.17.0
     container_name: copilot-prometheus
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
       - ../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus-data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
@@ -155,8 +157,19 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana-data:/var/lib/grafana
+      - ../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
+    restart: unless-stopped
+    profiles: ["observability"]
+
+  # Traces: set COMPOSE_OTLP_ENDPOINT=http://jaeger:4318 (make docker-up-observability does).
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    container_name: copilot-jaeger
+    ports:
+      - "127.0.0.1:16686:16686"
     restart: unless-stopped
     profiles: ["observability"]
 

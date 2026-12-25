@@ -1,3 +1,0 @@
-# Dashboards
-
-Observability dashboard definitions.

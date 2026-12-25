@@ -94,8 +94,11 @@ fmt: fmt-backend fmt-frontend fmt-cli fmt-python ## Format all code
 docker-up: ## Start all services with Docker Compose
 	docker compose --env-file .env -f docker/docker-compose.yml up -d
 
+docker-up-observability: ## Start all services with Prometheus, Grafana and Jaeger
+	COMPOSE_OTLP_ENDPOINT=http://jaeger:4318 docker compose --env-file .env -f docker/docker-compose.yml --profile observability up -d
+
 docker-down: ## Stop all services
-	docker compose --env-file .env -f docker/docker-compose.yml down
+	docker compose --env-file .env -f docker/docker-compose.yml --profile observability down
 
 docker-logs: ## Tail logs from all services
 	docker compose --env-file .env -f docker/docker-compose.yml logs -f

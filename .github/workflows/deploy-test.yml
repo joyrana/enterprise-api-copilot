@@ -10,6 +10,7 @@ on:
     paths:
       - "docker/**"
       - "deployment/**"
+      - "observability/**"
       - ".dockerignore"
       - "uv.lock"
       - "ai/**"
@@ -34,18 +35,28 @@ jobs:
 
       - name: Compose up
         run: |
-          printf 'SANDBOX_CLIENT_SECRET=%s\nCOPILOT_SERVICE_TOKEN_KEY=s-%s\nCOPILOT_APPROVAL_KEY=a-%s\nCOPILOT_PLATFORM_TOKEN_KEY=p-%s\n' \
-            "$SANDBOX_CLIENT_SECRET" "$KEY" "$KEY" "$KEY" > .env
-          docker compose --env-file .env -f docker/docker-compose.yml up -d --build
+          printf 'SANDBOX_CLIENT_SECRET=%s\nCOPILOT_SERVICE_TOKEN_KEY=s-%s\nCOPILOT_APPROVAL_KEY=a-%s\nCOPILOT_PLATFORM_TOKEN_KEY=p-%s\nGRAFANA_ADMIN_PASSWORD=%s\n' \
+            "$SANDBOX_CLIENT_SECRET" "$KEY" "$KEY" "$KEY" "$KEY" > .env
+          export COMPOSE_OTLP_ENDPOINT=http://jaeger:4318
+          docker compose --env-file .env -f docker/docker-compose.yml --profile observability up -d --build
           curl --retry 60 --retry-delay 2 --retry-all-errors -sf http://127.0.0.1:3000/api/v1/health
       - name: One approved write through Compose
         run: python3 deployment/ci/smoke.py http://127.0.0.1:3000
+      - name: Metrics, alerts, dashboard and traces arrive
+        run: |
+          docker exec copilot-prometheus promtool check rules /etc/prometheus/alerts.yml
+          retry() { for _ in $(seq 40); do if "$@"; then return 0; fi; sleep 2; done; return 1; }
+          targets() { test "$(curl -s 'http://127.0.0.1:9090/api/v1/query?query=sum(up)' | jq -r '.data.result[0].value[1]')" = 2; }
+          runs() { curl -s 'http://127.0.0.1:9090/api/v1/query?query=copilot_run_segments_total' | jq -e '.data.result | length > 0' >/dev/null; }
+          traces() { curl -s 'http://127.0.0.1:16686/api/v3/operations?service=copilot-agent' | grep -q '"agent.run"'; }
+          board() { curl -s -u "admin:$KEY" http://127.0.0.1:3001/api/dashboards/uid/copilot | jq -e '.dashboard.panels | length == 12' >/dev/null; }
+          for what in targets runs traces board; do retry $what || { echo "missing: $what" >&2; exit 1; }; echo "ok    $what"; done
       - name: Compose logs
         if: failure()
         run: docker compose --env-file .env -f docker/docker-compose.yml logs --tail 80
       - name: Compose down
         if: always()
-        run: docker compose --env-file .env -f docker/docker-compose.yml down -v
+        run: docker compose --env-file .env -f docker/docker-compose.yml --profile observability down -v
 
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
@@ -55,6 +66,8 @@ jobs:
           chart=deployment/helm/enterprise-api-copilot
           if helm template x $chart >/dev/null 2>&1; then echo "missing values were accepted" >&2; exit 1; fi
           helm lint $chart --set existingSecret=s,database.host=db,auth.issuer=https://idp.example.com
+          helm template x $chart --set existingSecret=s,database.host=db,auth.issuer=https://idp.example.com,monitoring.enabled=true \
+            | grep -q 'alert: CopilotDown'
           helm template x $chart --set existingSecret=s,database.host=db,auth.issuer=https://idp.example.com/realms/x \
             --set agent.autoscaling.enabled=true,backend.autoscaling.enabled=true,ingress.enabled=true,ingress.host=copilot.example.com \
             --set-file agent.policy=deployment/policy/default.yaml | kubectl apply --dry-run=server -f -

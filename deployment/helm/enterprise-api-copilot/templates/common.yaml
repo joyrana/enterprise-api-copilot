@@ -41,7 +41,7 @@ spec:
 {{- end }}
 {{- if .Values.networkPolicy.enabled }}
 {{- /* Who may call whom. The agent is reachable from the backend only. */}}
-{{- range $to, $rule := dict "agent" (dict "from" "backend" "port" 8001) "backend" (dict "from" "frontend" "port" 8081) }}
+{{- range $to, $rule := dict "agent" (dict "from" "backend" "port" 8001 "metrics" 8001) "backend" (dict "from" "frontend" "port" 8081 "metrics" 8082) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -58,5 +58,12 @@ spec:
             matchLabels: {{- include "copilot.selector" (dict "root" $ "component" $rule.from) | nindent 14 }}
       ports:
         - { port: {{ $rule.port }} }
+    {{- if $.Values.monitoring.enabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml $.Values.monitoring.namespaceSelector | nindent 14 }}
+      ports:
+        - { port: {{ $rule.metrics }} }
+    {{- end }}
 {{- end }}
 {{- end }}

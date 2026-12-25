@@ -71,6 +71,7 @@ from ai.agent.planner_llm import JWT_PLACEHOLDER, LLMStepPlanner, StepDecision
 from ai.agent.resolver import IntentResolver
 from ai.agent.responder import LLMResponder
 from ai.agent.ui import build_components
+from ai.metrics import RUNS
 from ai.models.base import (
     ModelProvider,
     ModelUnavailableError,
@@ -360,6 +361,7 @@ class Orchestrator:
         # still being written when the status first turns COMPLETED.
         state.events.append(RunEvent(kind="settled", detail={"status": state.status.value}))
         state.settled = True
+        RUNS.labels(state.status.value).inc()
         self.checkpoints.save(state)
         return state
 

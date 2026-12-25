@@ -8,7 +8,7 @@ LLM server (mlx-lm) and the sandbox gateway.
 
 | Component | Health check | State |
 |---|---|---|
-| Platform (Spring) | `GET /api/v1/health` (`"service":"copilot-platform-spring"`), `/actuator/health` | PostgreSQL: approval decisions + audit log (Flyway) |
+| Platform (Spring) | `GET /api/v1/health` (`"service":"copilot-platform-spring"`), `/livez`, `/readyz`; metrics on `:8082/actuator/prometheus` | PostgreSQL: approval decisions + audit log (Flyway) |
 | Platform facade (dev) | `GET /api/v1/health` | runs/approvals/idempotency in `COPILOT_STATE_DB` (SQLite) |
 | LLM server (mlx-lm) | `curl :8000/v1/models` | none (model weights in `~/.cache/huggingface`) |
 | Agent service | live: `GET /internal/v1/health`; ready: `GET /internal/v1/ready` (database, model) | same store (required) |
@@ -82,6 +82,21 @@ database lease that its process renews. When a lease expires, any agent process 
 - interrupted while sending a write: `OUTCOME_UNKNOWN` (see below);
 - the write had completed: `COMPLETED`, with its stored result;
 - anything else: `FAILED`, stating that nothing was changed.
+
+## Alerts
+
+Rules: `observability/prometheus/alerts.yml`. Dashboard: `observability/grafana/dashboards/copilot.json`.
+
+| Alert | What it means | What to do |
+|---|---|---|
+| `CopilotDown` | A service does not answer its metrics port | Look at the pod: `kubectl describe`, then its log. The agent exits at start-up when required configuration is missing and says which |
+| `CopilotDatabaseDown` | The agent cannot query PostgreSQL | Check the database and its connection limit (10 per agent process). Nothing is executed meanwhile; runs continue or are recovered afterwards |
+| `CopilotWriteOutcomeUnknown` | An approved write got no answer | See `OUTCOME_UNKNOWN` below. Check at the target API whether it happened, then decide |
+| `CopilotRunsStuck` | Runs are RUNNING and none ends | Look for a slow model (`copilot_model_duration_seconds`) or gateway. Restarting an agent is safe: another process recovers its runs |
+| `CopilotModelFailing` | Over 10% of model calls fail | The log line `the model server: HTTP …` has the reason: key, quota, overload |
+| `CopilotRefusingRequests` | Users get 429 | `MODEL_BUSY`: more model capacity or `COPILOT_LLM_CONCURRENCY`. `RATE_LIMITED`, `TOKEN_BUDGET_EXHAUSTED`: a limit you set |
+| `CopilotGatewayErrors` | Over 5% of API calls fail upstream | Check the API gateway of that environment |
+| `CopilotPlatformErrors` | Over 2% of platform requests answer 5xx | Search the platform log for the trace id in the response's `traceparent` |
 
 ## Common incidents
 

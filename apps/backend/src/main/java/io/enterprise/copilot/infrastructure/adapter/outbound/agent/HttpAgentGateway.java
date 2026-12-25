@@ -10,6 +10,7 @@ import io.enterprise.copilot.application.AgentGateway;
 import io.enterprise.copilot.application.ApiException;
 import io.enterprise.copilot.application.Caller;
 import io.enterprise.copilot.application.TokenService;
+import io.enterprise.copilot.application.TraceParent;
 import io.enterprise.copilot.infrastructure.config.CopilotProperties;
 import java.io.IOException;
 import java.io.InputStream;
@@ -75,6 +76,10 @@ public class HttpAgentGateway implements AgentGateway {
             .timeout(timeout)
             .header("Authorization", "Bearer " + tokens.issueServiceToken(caller))
             .header("Accept", "application/json");
+    String trace = TraceParent.current();
+    if (trace != null) {
+      request.header(TraceParent.HEADER, trace);
+    }
     if (body != null) {
       request.header("Content-Type", "application/json");
       request.method(method, HttpRequest.BodyPublishers.ofString(body.toString()));
