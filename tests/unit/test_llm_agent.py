@@ -15,9 +15,10 @@ import httpx
 import pytest
 import yaml
 
+from ai.agent.checkpoints import FileCheckpointStore
 from ai.agent.contracts import Intent, RunBudget, RunStatus
 from ai.agent.intent_llm import LLMIntentClassifier
-from ai.agent.orchestrator import FileCheckpointStore, Orchestrator
+from ai.agent.orchestrator import Orchestrator
 from ai.agent.ui import REGISTRY
 from ai.models.base import ModelRequest, ModelResponse, ModelUnavailableError, ScriptedModelProvider
 from ai.models.mlx_server import MLXServerProvider

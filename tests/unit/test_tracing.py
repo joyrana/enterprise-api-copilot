@@ -9,7 +9,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from ai.agent.orchestrator import InMemoryCheckpointStore
+from ai.agent.checkpoints import InMemoryCheckpointStore
 from ai.api.platform_app import PlatformConfig, create_platform_app
 from ai.telemetry import SpanRecorder, Telemetry, parse_traceparent, trace_scope
 from tests.support import build_harness

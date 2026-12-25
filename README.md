@@ -79,7 +79,7 @@ Evidence: openapi:createPayment, correlation:run_effa574327574134.call.4
 | **Troubleshooting from docs** with citations and abstention | "Why am I getting 429s?" (cites sources, says "I don't know" when the docs don't say) |
 | **Code generation**: cURL, Python, JavaScript, Java (never embeds credentials) | "Give me a Python snippet for listing orders" |
 | **JWT inspection**: decodes claims and never echoes the token | "Why is this token rejected?" |
-| **MCP**: skills exposed as Model Context Protocol tools through the same runtime | Usable by MCP-capable agents |
+| **MCP**: skills exposed as Model Context Protocol tools through the same runtime | `COPILOT_MCP_USER=alice:acme:developer python -m ai.mcp` (local mode) |
 
 ## Project status
 
@@ -91,17 +91,16 @@ Status reflects code **with tests** in this repository. Full evidence, blockers 
 | API skills against a synthetic sandbox gateway (OAuth, scopes, tenants, 429s, fault injection) | ✅ Implemented, tested end to end |
 | Apigee runtime-proxy adapter (configured URL only, SSRF-safe) | ✅ Implemented · ⚠️ not tested against live Apigee |
 | Documentation RAG: BM25 + LSA hybrid (RRF), tenant filtering, citations, abstention | ✅ In-process + PostgreSQL/pgvector SQL · pretrained embedder pending |
-| LLM agent: LLM intent + grounded entities → intent resolver → bounded ReAct skill loop → LLM reply + generative UI. Conversation memory, resumable clarification, grounding from earlier API results, async runs with SSE progress, a tenant-fair model queue | ✅ Qwen3 4B on a local mlx-lm server by default · tested with scripted models and evaluated on the real model ([36-case suite, 0 safety violations](docs/evaluation/README.md)) · no rules fallback: runs fail if the model is unavailable (except after an executed write, ADR-0011) · 🚧 LangGraph adapter pending |
+| LLM agent: LLM intent + grounded entities → intent resolver → bounded ReAct skill loop → LLM reply + generative UI. Conversation memory, resumable clarification, grounding from earlier API results, async runs with SSE progress, a tenant-fair model queue | ✅ Qwen3 4B on a local mlx-lm server by default · tested with scripted models and evaluated on the real model ([36-case suite, 0 safety violations](docs/evaluation/README.md)) · no rules fallback: runs fail if the model is unavailable (except after an executed write, ADR-0011) |
 | Platform API ([OpenAPI](contracts/openapi/platform-api.yaml)) and agent API ([OpenAPI](contracts/openapi/agent-service.yaml)) | ✅ Python reference facade **and** Spring Boot implementation; the same contract suite passes against both |
-| Durable state: runs, single-use approvals, idempotency | ✅ SQLite (survives restarts and concurrent processes) · PostgreSQL driver pending |
-| Tracing: W3C `traceparent` from API → agent → skill → gateway | ✅ Implemented · OTel exporter pending |
+| Durable state: runs, single-use approvals, write ledger, audit, API descriptions | ✅ PostgreSQL for deployments, SQLite for local use |
+| Metrics, traces, alerts, dashboard | ✅ Checked in CI with Prometheus, Grafana and Jaeger · the platform exports no spans of its own |
 | Go CLI | ✅ Implemented (standard library only), tested end to end · renders the agent's UI components as text, `--json` for raw output |
-| React web app: chat with live progress, clarification and approval panels, run history with the same components | ✅ Wired to the real API; lint, type check, Vitest and production build pass · accessibility tests pending |
-| Spring Boot backend (platform API: auth, runs, approvals, conversations, SSE; PostgreSQL + Flyway) | ✅ `mvn verify` passes (formatting, Checkstyle, 27 tests, ≥80 % coverage) · contract suite runs against the jar · 🟡 Spring Boot 3.5 line (4.x upgrade pending) · OIDC path untested against a real IdP |
-| Container images (backend, frontend, CLI) | ✅ Built and Trivy-scanned in CI |
-| Helm chart | 🚧 Scaffold / unverified |
-
-Why some parts are pending: the environment these were built in blocked the PyPI, npm, Maven and Go package registries and had no Docker daemon, so builds that need them are verified in GitHub Actions instead. Nothing listed as pending has been claimed as working.
+| React web app: chat with live progress, approvals, history, dashboard, single sign-on | ✅ Lint, type check, Vitest and production build pass · accessibility tests pending |
+| Spring Boot 4.1 backend (platform API: sign-in, runs, approvals, conversations, event streams) | ✅ Contract suite against the jar · OIDC tested with Keycloak |
+| Container images, Compose stack, Helm chart | ✅ CI sends an approved write through Compose and through the chart in a kind cluster |
+| Onboarding your own APIs per tenant ([guide](docs/operations/onboarding-apis.md)) | ✅ Implemented, tested · intent prompt for own APIs not yet measured with a live model |
+| Releases: signed images, chart, CLI binaries ([guide](docs/operations/releasing.md)) | ✅ Dry run in CI · ⚠️ no release published yet |
 
 ## Architecture
 
@@ -114,7 +113,7 @@ flowchart LR
   CLI --> Platform
   Web --> Platform
   Platform["Platform API<br/>identity · tenants · runs · approvals"]
-  Platform -->|short-lived service token| Agent
+  Platform -->|signed, short-lived service token| Agent
   subgraph Agent["AI service (Python)"]
     Orchestrator["LLM intent → resolver → ReAct loop → reply + UI"]
     Knowledge["Retrieval · context · grounded answers"]
@@ -122,10 +121,10 @@ flowchart LR
     Orchestrator --> Knowledge
     Orchestrator --> Runtime
   end
-  Orchestrator -->|JSON-schema prompts| LLM["mlx-lm server · Qwen3 4B<br/>(local :8000)"]
+  Orchestrator -->|JSON-schema prompts| LLM["Model server<br/>mlx-lm · OpenAI-compatible · Claude"]
   Runtime -->|runtime calls only| Gateway["Apigee proxy<br/>or local sandbox"]
   Gateway --> APIs[(Enterprise / synthetic APIs)]
-  Agent --> Store[(SQLite now · PostgreSQL + pgvector)]
+  Agent --> Store[(PostgreSQL · SQLite locally)]
   Platform --> Store
 ```
 
@@ -149,8 +148,8 @@ Design records: [architecture overview](docs/architecture/overview.md) · [princ
 Built against an explicit [threat model](docs/security/threat-model.md) that covers prompt injection, cross-tenant access, SSRF, approval replay, token handling and more.
 
 - **Untrusted content stays data.** Retrieved docs, OpenAPI descriptions, tool output and API responses are delimited, scanned for instruction-like text, and can never change policy, environment or approved arguments.
-- **Approve what you saw.** The approver signs a hash of the exact request. Any change after approval invalidates it, and the database makes each approval single-use.
-- **Least privilege by default.** Environments are read-only unless allowlisted for writes. The local policy engine refuses to run outside `local`/`test` mode.
+- **Approve what you saw.** The platform signs the hash of the exact request the approver saw, with a key the agent does not have. Any change after approval invalidates it, and the database makes each approval single-use.
+- **Least privilege by default.** Environments are read-only unless allowlisted for writes. Deployments need a reviewed policy file; roles come from your identity provider.
 - **Hardened auth.** JWTs use a pinned algorithm (no `alg:none`), with issuer and audience checks, required claims and a bounded lifetime. Service tokens are separate from user tokens.
 - **Safe outbound HTTP.** Configured hosts only, private address ranges blocked, no redirects, plus timeouts and response-size caps.
 - **No secrets in output.** Logs, audit events, traces and generated code are redacted. All test data is synthetic.
@@ -220,6 +219,10 @@ XDG_CONFIG_HOME=/tmp/priya copilot runs approve <run_id>
 ```
 
 CLI exit codes are built for scripting: `0` ok · `1` error · `2` usage · `3` needs approval or clarification · `4` run rejected or failed. Add `--output json` for machine-readable output.
+
+### Run the deployed stack
+
+`make docker-up` starts the production images with PostgreSQL and synthetic APIs on http://localhost:3000; no model is needed. For Kubernetes see [deployment](docs/operations/deployment.md).
 
 ### Optional: PostgreSQL integration tests
 
@@ -293,8 +296,9 @@ PRs replay the recorded model outputs (deterministic, offline); a nightly workfl
 ## Observability
 
 - **Tracing:** W3C Trace Context is accepted at the API, propagated through agent and skill spans, and forwarded to the gateway as `traceparent`. Responses echo `traceparent` and `X-Request-Id`.
+- **Metrics and alerts:** [`observability/`](observability/README.md); `make docker-up-observability` starts Prometheus, Grafana and Jaeger.
 - **Structured audit:** every skill call records who, what, where, the decision and the outcome, with secrets redacted.
-- **Operations:** [runbook](docs/operations/runbook.md) · [release checklist](docs/operations/release-checklist.md). Prometheus, Grafana and OTel collector configs are in `observability/` (not yet verified end to end).
+- **Operations:** [runbook](docs/operations/runbook.md) · [release checklist](docs/operations/release-checklist.md).
 
 ## Repository layout
 
@@ -304,7 +308,7 @@ ai/              Python AI service
                    UI component registry, bounded orchestrator (+ rules-only mode when no LLM)
   api/             platform API (reference) + internal agent API, auth, runs
   knowledge/       ingestion, chunking, retrieval (BM25 / LSA / RRF), answers, SQL
-  models/          provider-neutral model interface: mlx-lm server (default), Anthropic
+  models/          provider-neutral model interface: mlx-lm (default), OpenAI-compatible, Anthropic
   storage/         durable SQL runtime store (SQLite / PostgreSQL)
 skills/          skill runtime (policy enforcement point) and skills: api, docs, jwt, MCP adapter
 sandbox/         synthetic gateway, OpenAPI specs, public and tenant docs
@@ -312,10 +316,10 @@ evals/           datasets (v1, v2 dev/test), metrics, suites, ablations, judge, 
 contracts/       OpenAPI contracts (contract tests validate every response)
 apps/cli/        Go CLI (standard library only)
 apps/frontend/   React + TypeScript web app
-apps/backend/    Spring Boot backend (scaffold)
+apps/backend/    Spring Boot platform API
 tests/           unit · integration · contract · system
 docs/            architecture, ADRs, security, evaluation, operations, implementation status
-docker/ deployment/ observability/ apigee/   infrastructure (partly scaffold)
+docker/ deployment/ observability/ apigee/   images, Helm chart, monitoring, Apigee notes
 ```
 
 `platform/`, `sdk/` and `design/` currently hold design notes only.
@@ -342,14 +346,7 @@ Conventions:
 
 ## Roadmap
 
-Next steps, in order (details in [STATUS.md](docs/implementation/STATUS.md#exact-next-step)):
-
-1. Remaining lockfiles (`uv.lock`, Maven wrapper) and PostgreSQL driver for the runtime store
-2. LangGraph adapter with a PostgreSQL checkpointer
-3. Spring Boot 4 implementation of the platform API, verified against the existing contract tests
-4. Web app component and accessibility tests, live evaluation dashboard
-5. OpenTelemetry export and dashboards
-6. Live LLM-judge calibration with independently labelled items
+What is open, and why, is listed in [STATUS.md](docs/implementation/STATUS.md#open).
 
 ## Contributing, security and license
 

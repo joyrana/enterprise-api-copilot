@@ -37,10 +37,11 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from ai.agent.binding import bind_call_arguments
+from ai.agent.checkpoints import CheckpointStore, InMemoryCheckpointStore
+from ai.agent.compose import compose_reply, finish
 from ai.agent.contracts import (
     BlockedStep,
     Intent,
@@ -54,7 +55,6 @@ from ai.agent.contracts import (
     RunStatus,
     active_seconds,
     exclude_wait,
-    for_storage,
     start_segment,
 )
 from ai.agent.conversations import ConversationContext
@@ -120,120 +120,6 @@ _DENIAL_CODES = {
     SkillErrorCode.APPROVAL_INVALID,
     SkillErrorCode.IDEMPOTENCY_CONFLICT,
 }
-
-
-class CheckpointStore(Protocol):
-    def save(self, state: RunState) -> None: ...
-
-    def load(self, run_id: str) -> RunState | None: ...
-
-    def delete(self, run_id: str) -> None: ...
-
-    def list_runs(
-        self,
-        tenant_id: str,
-        *,
-        status: str | None = None,
-        requested_by: str | None = None,
-        limit: int = 1000,
-    ) -> list[RunState]:
-        """Runs of one tenant, newest first."""
-        ...
-
-
-def _run_created(state: RunState) -> float:
-    for event in state.events:
-        if event.kind == "created":
-            return float(event.detail.get("at", state.started_at))
-    return state.started_at
-
-
-def _filter_runs(
-    states: list[RunState],
-    tenant_id: str,
-    status: str | None,
-    requested_by: str | None,
-    limit: int,
-) -> list[RunState]:
-    out = [
-        s
-        for s in states
-        if s.principal.tenant_id == tenant_id
-        and (status is None or s.status.value == status)
-        and (requested_by is None or s.principal.subject == requested_by)
-    ]
-    out.sort(key=_run_created, reverse=True)
-    return out[:limit]
-
-
-class InMemoryCheckpointStore:
-    def __init__(self) -> None:
-        self._states: dict[str, str] = {}
-
-    def save(self, state: RunState) -> None:
-        self._states[state.run_id] = for_storage(state).model_dump_json()
-
-    def load(self, run_id: str) -> RunState | None:
-        raw = self._states.get(run_id)
-        return RunState.model_validate_json(raw) if raw else None
-
-    def delete(self, run_id: str) -> None:
-        self._states.pop(run_id, None)
-
-    def list_runs(
-        self,
-        tenant_id: str,
-        *,
-        status: str | None = None,
-        requested_by: str | None = None,
-        limit: int = 1000,
-    ) -> list[RunState]:
-        states = [RunState.model_validate_json(raw) for raw in self._states.values()]
-        return _filter_runs(states, tenant_id, status, requested_by, limit)
-
-
-class FileCheckpointStore:
-    """Durable local checkpoints (one JSON file per run). Postgres replaces this in Phase 4."""
-
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        root.mkdir(parents=True, exist_ok=True)
-
-    def _path(self, run_id: str) -> Path:
-        if not run_id.replace("-", "").replace("_", "").isalnum():
-            raise ValueError("invalid run id")
-        return self.root / f"{run_id}.json"
-
-    def save(self, state: RunState) -> None:
-        tmp = self._path(state.run_id).with_suffix(".tmp")
-        tmp.write_text(for_storage(state).model_dump_json(), encoding="utf-8")
-        tmp.replace(self._path(state.run_id))
-
-    def load(self, run_id: str) -> RunState | None:
-        path = self._path(run_id)
-        return (
-            RunState.model_validate_json(path.read_text(encoding="utf-8"))
-            if path.exists()
-            else None
-        )
-
-    def delete(self, run_id: str) -> None:
-        self._path(run_id).unlink(missing_ok=True)
-
-    def list_runs(
-        self,
-        tenant_id: str,
-        *,
-        status: str | None = None,
-        requested_by: str | None = None,
-        limit: int = 1000,
-    ) -> list[RunState]:
-        """Linear scan — tests/demos only; use the SQL store for anything larger."""
-        states = [
-            RunState.model_validate_json(p.read_text(encoding="utf-8"))
-            for p in self.root.glob("run_*.json")
-        ]
-        return _filter_runs(states, tenant_id, status, requested_by, limit)
 
 
 class RunHaltError(Exception):
@@ -401,7 +287,7 @@ class Orchestrator:
                 try:
                     self._model_failed(state, "intent", exc)
                 except RunHaltError as failure:
-                    self._finish(state, failure.status, failure.message)
+                    finish(state, failure.status, failure.message)
                 await self._respond(state)
                 self.checkpoints.save(state)
                 span.set("copilot.mode", state.mode)
@@ -430,13 +316,13 @@ class Orchestrator:
                     )
                 )
             if state.intent.intent is Intent.UNSUPPORTED:
-                self._finish(
+                finish(
                     state,
                     RunStatus.REJECTED,
                     "I can't help with that request. " + state.intent.rationale.rstrip(".") + ".",
                 )
             elif state.intent.intent is Intent.CLARIFICATION_NEEDED:
-                self._finish(
+                finish(
                     state,
                     RunStatus.NEEDS_CLARIFICATION,
                     "Could you say more about what you want to do — for example which API, "
@@ -457,7 +343,7 @@ class Orchestrator:
             else:
                 plan = self.planner.plan(query, state.intent)
                 if len(plan.steps) > state.budget.max_steps:
-                    self._finish(state, RunStatus.FAILED, "plan exceeds the step budget")
+                    finish(state, RunStatus.FAILED, "plan exceeds the step budget")
                 else:
                     state.plan = plan
                     await self._execute(state)
@@ -563,7 +449,7 @@ class Orchestrator:
                     "approved action was sent; nothing was executed)"
                 )
         elif self._side_effect_executed(state):
-            self._compose(state)
+            compose_reply(state)
             draft = state.message.strip()
             state.status = RunStatus.COMPLETED
             state.message = (
@@ -637,7 +523,7 @@ class Orchestrator:
             # G9: the write already happened, so reporting FAILED would invite a retry
             # (a duplicate action). End COMPLETED and say the summary is what is missing.
             if stage == "plan":
-                self._compose(state)  # the server's own account of what ran
+                compose_reply(state)  # the server's own account of what ran
             state.events.append(
                 RunEvent(kind="summary_unavailable", detail={"stage": stage, "error": error})
             )
@@ -806,9 +692,9 @@ class Orchestrator:
                 state.cursor += 1
                 self.checkpoints.save(state)
             await self._reflect(state)
-            self._compose(state)
+            compose_reply(state)
         except RunHaltError as failure:
-            self._finish(state, failure.status, failure.message)
+            finish(state, failure.status, failure.message)
         self.checkpoints.save(state)
 
     def _step_id(self, state: RunState, skill_id: str) -> str:
@@ -1025,7 +911,7 @@ class Orchestrator:
                 try:
                     self._model_failed(state, "respond", exc)
                 except RunHaltError as failure:
-                    self._finish(state, failure.status, failure.message)
+                    finish(state, failure.status, failure.message)
         state.ui, rejected = build_components(state, choices)
         state.events.append(
             RunEvent(
@@ -1064,9 +950,9 @@ class Orchestrator:
                 state.cursor += 1
                 self.checkpoints.save(state)
             await self._reflect(state)
-            self._compose(state)
+            compose_reply(state)
         except RunHaltError as failure:
-            self._finish(state, failure.status, failure.message)
+            finish(state, failure.status, failure.message)
         self.checkpoints.save(state)
 
     def _budget_spent(self, state: RunState) -> str | None:
@@ -1312,107 +1198,3 @@ class Orchestrator:
         )
         if result.ok:
             state.results["explain"] = result
-
-    # ── response composition ────────────────────────────────────────────────
-    def _compose(self, state: RunState) -> None:
-        if state.intent is None:
-            raise RuntimeError("cannot compose a response without an intent")
-        intent = state.intent.intent
-        out = {k: v.output for k, v in state.results.items() if v.ok and v.output is not None}
-        evidence: list[str] = []
-        lines: list[str] = []
-        if "search" in out and intent is Intent.API_DISCOVERY:
-            hits = out["search"].get("results", [])
-            if not hits:
-                lines.append("I couldn't find an API operation matching that request.")
-            for hit in hits[:5]:
-                lines.append(
-                    f"- {hit['operation_id']}: {hit['method']} {hit['path']} — {hit['summary']} "
-                    f"(scopes: {', '.join(hit['scopes']) or 'none'})"
-                )
-                evidence.append(hit["source_id"])
-        if "describe" in out and intent in (Intent.API_EXPLANATION, Intent.API_EXECUTION):
-            d = out["describe"]
-            evidence.append(f"openapi:{d['operation_id']}")
-            if intent is Intent.API_EXPLANATION:
-                required = [p["name"] for p in d["parameters"] if p["required"]]
-                lines += [
-                    f"{d['operation_id']} — {d['method']} {d['path']} ({d['api_title']} "
-                    f"{d['api_version']})",
-                    d["description"] or d["summary"],
-                    f"Authentication: {d['authentication']}.",
-                    f"Required parameters: {', '.join(required) or 'none'}.",
-                    f"Request body required: {'yes' if d['request_body_required'] else 'no'}"
-                    + (
-                        f"; fields: {', '.join(d['request_body_schema'].get('required', []))}"
-                        if d.get("request_body_schema")
-                        else ""
-                    ),
-                    f"Responses: {', '.join(f'{c} {t}' for c, t in d['responses'].items())}.",
-                ]
-        if "codegen" in out:
-            gen = out["codegen"]
-            evidence.append(f"openapi:{gen['operation_id']}")
-            for lang, snippet in gen["snippets"].items():
-                lines.append(f"{lang}:\n{snippet}")
-            lines += gen["notes"]
-        if "call" in out:
-            c = out["call"]
-            evidence.append(f"correlation:{c['correlation_id']}")
-            verdict = "succeeded" if c["ok"] else "was rejected by the API"
-            lines.append(
-                f"{c['method']} {c['path']} {verdict} with HTTP {c['status_code']} (correlation "
-                f"id {c['correlation_id']})."
-            )
-            if c["ok"] and isinstance(c["response_body"], dict):
-                summary = {
-                    k: c["response_body"][k]
-                    for k in ("id", "status", "amount", "currency", "count")
-                    if k in c["response_body"]
-                }
-                if summary:
-                    lines.append("Result: " + json.dumps(summary))
-            if c.get("retry_after_s"):
-                lines.append(f"Retry after {c['retry_after_s']} seconds.")
-            lines.append("Equivalent cURL:\n" + c["curl"])
-        for key in ("docs", "explain"):
-            if key in out:
-                answer = out[key]["answer"]
-                lines.append(answer["text"])
-                evidence += [cite["source_id"] for cite in answer.get("citations", [])]
-        if "inspect" in out:
-            t = out["inspect"]
-            lines.append(
-                f"Token: alg {t['algorithm']}, expires {t['expires_at'] or 'never'}, scopes "
-                f"{', '.join(t['scopes']) or 'none'}."
-            )
-            lines += [f"- {issue}" for issue in t["issues"]] or ["- no problems detected"]
-            lines.append(t["note"])
-        if state.mode == "agentic":
-            evidence = self._all_evidence(state)
-        state.evidence = evidence
-        self._finish(state, RunStatus.COMPLETED, "\n".join(line for line in lines if line))
-
-    @staticmethod
-    def _all_evidence(state: RunState) -> list[str]:
-        evidence: list[str] = []
-        for result in state.results.values():
-            out = result.output or {}
-            if not result.ok:
-                continue
-            if result.skill_id == "api.search":
-                evidence += [hit["source_id"] for hit in out.get("results", [])[:5]]
-            elif result.skill_id in ("api.describe", "code.generate"):
-                evidence.append(f"openapi:{out['operation_id']}")
-            elif result.skill_id in CALL_SKILLS and out.get("correlation_id"):
-                evidence.append(f"correlation:{out['correlation_id']}")
-            elif result.skill_id == "docs.search":
-                evidence += [p["source_id"] for p in out.get("passages", [])]
-        return list(dict.fromkeys(evidence))
-
-    @staticmethod
-    def _finish(state: RunState, status: RunStatus, message: str) -> RunState:
-        state.status = status
-        state.message = message
-        state.elapsed_s = round(active_seconds(state), 4)
-        return state

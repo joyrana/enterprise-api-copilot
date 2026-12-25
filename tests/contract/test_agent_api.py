@@ -10,7 +10,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from ai.agent.orchestrator import InMemoryCheckpointStore
+from ai.agent.checkpoints import InMemoryCheckpointStore
 from ai.api.agent_app import create_agent_app, service_authority
 from ai.api.auth import TokenAuthority
 from ai.storage.sql_store import SqlRuntimeStore

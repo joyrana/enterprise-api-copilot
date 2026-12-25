@@ -130,6 +130,17 @@ export interface ApiSearchHit {
   rank: number;
 }
 
+/** An API description the tenant can use: its own (with a revision) or a shared one. */
+export interface ApiSpec {
+  api_id: string;
+  title: string;
+  version: string;
+  operations: number;
+  scope: 'tenant' | 'shared';
+  revision?: number;
+  active?: boolean;
+}
+
 export interface ApiErrorBody {
   code: string;
   message: string;
@@ -231,6 +242,8 @@ export function createClient(options: ClientOptions = {}) {
       ),
     me: () => request<Me>('GET', '/api/v1/me'),
     skills: async () => (await request<{ skills: Skill[] }>('GET', '/api/v1/skills')).skills,
+    listApiSpecs: async () =>
+      (await request<{ specs: ApiSpec[] }>('GET', '/api/v1/api-specs')).specs,
     searchApis: async (q: string, limit = 5) =>
       (
         await request<{ results: ApiSearchHit[] }>('GET', '/api/v1/apis/search', undefined, {

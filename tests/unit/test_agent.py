@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from ai.agent.checkpoints import FileCheckpointStore
 from ai.agent.contracts import Intent, RunBudget, RunStatus
 from ai.agent.intent import RuleBasedIntentClassifier, extract_entities
-from ai.agent.orchestrator import FileCheckpointStore, Orchestrator
+from ai.agent.orchestrator import Orchestrator
 from skills.runtime.approval_service import ApprovalService
 from skills.runtime.contracts import Principal
 from skills.runtime.policy import LocalPolicyEngine

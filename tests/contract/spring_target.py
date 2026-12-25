@@ -29,7 +29,7 @@ import httpx
 import uvicorn
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from ai.agent.orchestrator import InMemoryCheckpointStore
+from ai.agent.checkpoints import InMemoryCheckpointStore
 from ai.api.agent_app import create_agent_app
 from tests.support import Harness, build_harness, private_text, public_text
 
