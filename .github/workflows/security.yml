@@ -27,7 +27,7 @@ jobs:
           go-version: stable
           cache: false
       - name: gitleaks (full history)
-        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --no-banner --config .gitleaks.toml .
+        run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --verbose --no-banner --config .gitleaks.toml .
 
   codeql:
     name: CodeQL (${{ matrix.language }})

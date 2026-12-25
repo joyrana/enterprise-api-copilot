@@ -38,6 +38,7 @@ spec:
           securityContext: {{- include "copilot.containerSecurity" . | nindent 12 }}
           ports:
             - { name: http, containerPort: 8081 }
+            - { name: management, containerPort: 8082 }
           env:
             - { name: POSTGRES_HOST, value: {{ .Values.database.host | quote }} }
             - { name: POSTGRES_PORT, value: {{ .Values.database.port | quote }} }
@@ -67,15 +68,15 @@ spec:
             - { name: {{ $k }}, value: {{ $v | quote }} }
             {{- end }}
           startupProbe:
-            httpGet: { path: /actuator/health/liveness, port: http }
+            httpGet: { path: /livez, port: http }
             periodSeconds: 5
             failureThreshold: 40
           livenessProbe:
-            httpGet: { path: /actuator/health/liveness, port: http }
+            httpGet: { path: /livez, port: http }
             periodSeconds: 15
             timeoutSeconds: 5
           readinessProbe:
-            httpGet: { path: /actuator/health/readiness, port: http }
+            httpGet: { path: /readyz, port: http }
             periodSeconds: 10
             timeoutSeconds: 5
           resources: {{- toYaml .Values.backend.resources | nindent 12 }}
@@ -93,3 +94,4 @@ spec:
   selector: {{- include "copilot.selector" $ctx | nindent 4 }}
   ports:
     - { name: http, port: 8081, targetPort: http }
+    - { name: management, port: 8082, targetPort: management }

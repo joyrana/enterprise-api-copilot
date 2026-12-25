@@ -23,6 +23,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx
 import uvicorn
@@ -141,14 +142,15 @@ def _postgres(tmp: Path) -> Iterator[tuple[str, str, str]]:
 @contextmanager
 def spring_stack(
     extra_env: dict[str, str] | None = None,
+    agent_app: Any = None,
 ) -> Iterator[tuple[httpx.Client, Harness]]:
     jar = spring_jar()
     assert jar is not None
     harness = build_harness(approval_key=APPROVAL_KEY)
-    agent_app = create_agent_app(
+    agent_app = agent_app or create_agent_app(
         harness.services, service_key=SERVICE_KEY, store=InMemoryCheckpointStore()
     )
-    agent_port, platform_port = _free_port(), _free_port()
+    agent_port, platform_port, management_port = (_free_port() for _ in range(3))
     server = uvicorn.Server(
         uvicorn.Config(agent_app, host="127.0.0.1", port=agent_port, log_level="warning")
     )
@@ -162,6 +164,7 @@ def spring_stack(
                 **os.environ,
                 "SPRING_PROFILES_ACTIVE": "local",
                 "BACKEND_PORT": str(platform_port),
+                "MANAGEMENT_PORT": str(management_port),
                 "COPILOT_PLATFORM_TOKEN_KEY": PLATFORM_KEY.decode(),
                 "COPILOT_SERVICE_TOKEN_KEY": SERVICE_KEY.decode(),
                 "COPILOT_APPROVAL_KEY": APPROVAL_KEY,
@@ -181,6 +184,7 @@ def spring_stack(
                 with httpx.Client(
                     base_url=f"http://127.0.0.1:{platform_port}", timeout=60
                 ) as client:
+                    client.headers["X-Test-Management-Port"] = str(management_port)
                     yield client, harness
             except RuntimeError:
                 log.flush()

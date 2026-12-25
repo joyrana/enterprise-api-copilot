@@ -34,10 +34,10 @@ WORKDIR /app
 
 COPY --from=builder --chown=nonroot:nonroot /workspace/target/*.jar app.jar
 
-EXPOSE 8081
+EXPOSE 8081 8082
 
 # Read by the JVM itself; the distroless image has no shell to expand JAVA_OPTS. For the same
-# reason there is no HEALTHCHECK: probe GET /actuator/health/liveness from outside.
+# reason there is no HEALTHCHECK: probe GET :8081/livez and /readyz from outside.
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
 
 ENTRYPOINT ["java", "-jar", "app.jar"]

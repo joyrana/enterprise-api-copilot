@@ -20,6 +20,7 @@ from ai.agent.contracts import RunState, RunStatus
 from skills.runtime.redaction import redact, redact_text
 
 POLL_S = 0.15
+MAX_POLL_S = 1.0  # a quiet run is asked for less and less often
 HEARTBEAT_S = 15.0
 MAX_STREAM_S = 600.0
 
@@ -49,8 +50,9 @@ async def _frames(load: Callable[[], RunState], after: int, *, poll_s: float) ->
     sent = after
     waited = 0.0
     quiet = 0.0
+    wait = poll_s
     while waited < MAX_STREAM_S:
-        state = load()
+        state = await asyncio.to_thread(load)  # a database read per stream and poll
         events = state.events
         for index in range(sent, len(events)):
             event = events[index]
@@ -59,6 +61,7 @@ async def _frames(load: Callable[[], RunState], after: int, *, poll_s: float) ->
             )
             sent = index + 1
             quiet = 0.0
+            wait = poll_s
         if _settled(state):
             yield _message(
                 len(events) + 1,
@@ -70,9 +73,10 @@ async def _frames(load: Callable[[], RunState], after: int, *, poll_s: float) ->
                 },
             )
             return
-        await asyncio.sleep(poll_s)
-        waited += poll_s
-        quiet += poll_s
+        await asyncio.sleep(wait)
+        waited += wait
+        quiet += wait
+        wait = min(wait * 1.3, MAX_POLL_S)
         if quiet >= HEARTBEAT_S:
             quiet = 0.0
             yield ": keepalive\n\n"

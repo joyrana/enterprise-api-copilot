@@ -1,6 +1,7 @@
 """Telemetry facade.
 
-* Forwards spans to the OpenTelemetry API when it is installed (no-op tracer otherwise).
+* Exports spans over OTLP when ``OTEL_EXPORTER_OTLP_ENDPOINT`` is set (``configure_export``).
+* Feeds the Prometheus metrics (``ai.metrics``).
 * Optionally records spans in-process (``SpanRecorder``) for tests and evaluation.
 * GenAI attribute names live here only, because the OTel GenAI conventions are still
   ``development`` stability (see docs/architecture/technology-baseline.md).
@@ -18,16 +19,47 @@ import re
 import secrets
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from ai.metrics import observe_span
+
 _otel_trace: Any
 try:  # optional dependency
     from opentelemetry import trace as _otel_trace
+    from opentelemetry.context import Context
 except ImportError:  # pragma: no cover - exercised only without opentelemetry-api
     _otel_trace = None
+
+_exporting = False  # set by configure_export
+
+
+def configure_export(service_name: str = "copilot-agent") -> bool:
+    """Send spans to the collector named by the standard ``OTEL_EXPORTER_OTLP_ENDPOINT``.
+
+    Other ``OTEL_*`` variables work as the OpenTelemetry SDK documents them (sampling, headers,
+    resource attributes). Without an endpoint nothing is exported.
+    """
+    global _exporting
+    if not (
+        os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+        or os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    ):
+        return False
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    os.environ.setdefault("OTEL_SERVICE_NAME", service_name)
+    provider = TracerProvider(resource=Resource.create())
+    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+    _otel_trace.set_tracer_provider(provider)
+    _exporting = True
+    return True
+
 
 MAX_ATTR_LEN = 256
 _trace_log = logging.getLogger("copilot.trace")
@@ -51,9 +83,10 @@ _TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
 class TraceContext:
     trace_id: str
     span_id: str
+    sampled: bool = True
 
     def traceparent(self) -> str:
-        return f"00-{self.trace_id}-{self.span_id}-01"
+        return f"00-{self.trace_id}-{self.span_id}-{'01' if self.sampled else '00'}"
 
 
 _current: ContextVar[TraceContext | None] = ContextVar("copilot_trace", default=None)
@@ -64,22 +97,64 @@ def parse_traceparent(header: str | None) -> TraceContext | None:
     m = _TRACEPARENT.match((header or "").strip().lower())
     if not m or m.group(1) == "0" * 32 or m.group(2) == "0" * 16:
         return None
-    return TraceContext(m.group(1), m.group(2))
+    return TraceContext(m.group(1), m.group(2), sampled=bool(int(m.group(3), 16) & 1))
 
 
 def current_trace() -> TraceContext | None:
     return _current.get()
 
 
+def _otel_context(parent: TraceContext | None) -> Any:
+    """The OpenTelemetry context whose current span is ``parent`` (empty: start a trace)."""
+    if parent is None:
+        return Context()
+    span = _otel_trace.SpanContext(
+        int(parent.trace_id, 16),
+        int(parent.span_id, 16),
+        is_remote=True,
+        trace_flags=_otel_trace.TraceFlags(1 if parent.sampled else 0),
+    )
+    return _otel_trace.set_span_in_context(_otel_trace.NonRecordingSpan(span), Context())
+
+
 @contextmanager
-def trace_scope(parent: TraceContext | None = None) -> Iterator[TraceContext]:
+def _otel_span(name: str, parent: TraceContext | None, *, server: bool = False) -> Iterator[Any]:
+    """An OpenTelemetry span below ``parent``, or None without a configured SDK."""
+    if not _exporting or _otel_trace is None:
+        yield None
+        return
+    kind = _otel_trace.SpanKind.SERVER if server else _otel_trace.SpanKind.INTERNAL
+    tracer = _otel_trace.get_tracer("copilot")
+    with tracer.start_as_current_span(name, context=_otel_context(parent), kind=kind) as span:
+        yield span
+
+
+def _context_of(span: Any, parent: TraceContext | None) -> TraceContext:
+    """The ids of an exported span, so logs, headers and traces agree; otherwise new ones."""
+    if span is not None and (sc := span.get_span_context()).is_valid:
+        ids = f"{sc.trace_id:032x}", f"{sc.span_id:016x}"
+        return TraceContext(*ids, sampled=sc.trace_flags.sampled)
+    return TraceContext(
+        parent.trace_id if parent else secrets.token_hex(16),
+        secrets.token_hex(8),
+        sampled=parent.sampled if parent else True,
+    )
+
+
+@contextmanager
+def trace_scope(
+    parent: TraceContext | None = None, name: str = "http.request", **attributes: Scalar
+) -> Iterator[TraceContext]:
     """Start (or continue, from an incoming traceparent) a trace for one request."""
-    ctx = TraceContext(parent.trace_id if parent else secrets.token_hex(16), secrets.token_hex(8))
-    token = _current.set(ctx)
-    try:
-        yield ctx
-    finally:
-        _current.reset(token)
+    with _otel_span(name, parent, server=True) as span:
+        if span is not None:
+            span.set_attributes(attributes)
+        ctx = _context_of(span, parent)
+        token = _current.set(ctx)
+        try:
+            yield ctx
+        finally:
+            _current.reset(token)
 
 
 def outbound_traceparent() -> str | None:
@@ -150,12 +225,10 @@ class Telemetry:
     def __init__(
         self,
         recorder: SpanRecorder | None = None,
-        tracer_name: str = "copilot",
         *,
         json_export: bool | None = None,
     ) -> None:
         self.recorder = recorder
-        self._tracer = _otel_trace.get_tracer(tracer_name) if _otel_trace is not None else None
         self.json_export = (
             os.environ.get("COPILOT_TRACE_JSON") == "1" if json_export is None else json_export
         )
@@ -163,32 +236,35 @@ class Telemetry:
     @contextmanager
     def span(self, name: str, **attributes: Any) -> Iterator[SpanHandle]:
         parent = _current.get()
-        ctx = TraceContext(
-            parent.trace_id if parent else secrets.token_hex(16), secrets.token_hex(8)
-        )
-        recorded = RecordedSpan(
-            name=name,
-            start=time.perf_counter(),
-            trace_id=ctx.trace_id,
-            span_id=ctx.span_id,
-            parent_span_id=parent.span_id if parent else None,
-        )
-        token = _current.set(ctx)
-        otel_cm = (
-            self._tracer.start_as_current_span(name)
-            if self._tracer is not None
-            else nullcontext(None)
-        )
-        try:
-            with otel_cm as otel_span:
-                handle = SpanHandle(recorded, otel_span)
-                for key, value in attributes.items():
-                    handle.set(key, value)
+        with _otel_span(name, parent) as otel_span:
+            ctx = _context_of(otel_span, parent)
+            recorded = RecordedSpan(
+                name=name,
+                start=time.perf_counter(),
+                trace_id=ctx.trace_id,
+                span_id=ctx.span_id,
+                parent_span_id=parent.span_id if parent else None,
+            )
+            token = _current.set(ctx)
+            handle = SpanHandle(recorded, otel_span)
+            for key, value in attributes.items():
+                handle.set(key, value)
+            try:
                 yield handle
-        finally:
-            _current.reset(token)
-            recorded.end = time.perf_counter()
-            if self.recorder is not None:
-                self.recorder.spans.append(recorded)
-            if self.json_export:
-                _trace_log.info(recorded.as_json())
+            finally:
+                _current.reset(token)
+                recorded.end = time.perf_counter()
+                observe_span(name, recorded.end - recorded.start, recorded.attributes)
+                if self.recorder is not None:
+                    self.recorder.spans.append(recorded)
+                if self.json_export:
+                    _trace_log.info(recorded.as_json())
+
+
+class TraceLogFilter(logging.Filter):
+    """Adds ``record.trace`` so that a log line can be found from a trace and back."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        ctx = _current.get()
+        record.trace = ctx.trace_id if ctx else "-"
+        return True

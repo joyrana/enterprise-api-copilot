@@ -21,6 +21,7 @@ dependencies = [
     "mcp>=2.2,<3",
     "starlette>=1.0,<2",
     "uvicorn>=0.35,<1",
+    "prometheus-client>=0.23,<1",
 ]
 
 [project.optional-dependencies]
@@ -32,7 +33,7 @@ orchestration = [
     "fastapi>=0.120,<1",
 ]
 postgres = ["psycopg[binary,pool]>=3.3,<4"]
-telemetry = ["opentelemetry-api>=1.44,<2", "opentelemetry-sdk>=1.44,<2"]
+telemetry = ["opentelemetry-api>=1.44,<2", "opentelemetry-sdk>=1.44,<2", "opentelemetry-exporter-otlp-proto-http>=1.44,<2"]
 anthropic = ["anthropic>=1.0,<2"]
 openai = ["openai>=2,<4"]
 dev = [

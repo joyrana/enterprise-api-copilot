@@ -6,6 +6,7 @@
  */
 package io.enterprise.copilot.infrastructure.adapter.inbound.rest;
 
+import io.enterprise.copilot.application.TraceParent;
 import io.enterprise.copilot.infrastructure.adapter.inbound.rest.dto.ApiErrorResponse;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -23,8 +24,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Gives every request an id (echoing a well-formed {@code X-Request-Id}) and rejects bodies over 64
- * KiB (3 MB for API descriptions) before they are read.
+ * Gives every request an id (echoing a well-formed {@code X-Request-Id}) and a trace, and rejects
+ * bodies over 64 KiB (3 MB for API descriptions) before they are read.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -83,7 +84,14 @@ public class PlatformRequestFilter extends OncePerRequestFilter {
               .build());
       return;
     }
-    chain.doFilter(request, response);
+    TraceParent trace = TraceParent.continuing(request.getHeader(TraceParent.HEADER));
+    response.setHeader(TraceParent.HEADER, trace.header());
+    trace.bind();
+    try {
+      chain.doFilter(request, response);
+    } finally {
+      TraceParent.unbind();
+    }
   }
 
   /**

@@ -1,3 +1,0 @@
-# Grafana
-
-Grafana provisioning assets.

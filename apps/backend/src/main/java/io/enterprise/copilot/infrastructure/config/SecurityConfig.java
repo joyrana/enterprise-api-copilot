@@ -57,8 +57,12 @@ public class SecurityConfig {
     "/api/v1/health",
     "/api/v1/auth/dev-token",
     "/api/v1/auth/config",
+    "/livez",
+    "/readyz",
+    // Served on the management port only.
     "/actuator/health/**",
-    "/actuator/info"
+    "/actuator/info",
+    "/actuator/prometheus"
   };
 
   @Value("${app.cors.allowed-origins:http://localhost:3000}")

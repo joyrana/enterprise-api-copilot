@@ -1,0 +1,51 @@
+# Alerts for Enterprise API Copilot. Job names: copilot-agent, copilot-backend.
+# Each alert has a section of the same name in docs/operations/runbook.md.
+groups:
+  - name: copilot
+    rules:
+      - alert: CopilotDown
+        expr: up{job=~"copilot-agent|copilot-backend"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.job }} on {{ $labels.instance }} does not answer" }
+      - alert: CopilotDatabaseDown
+        expr: min(copilot_database_up) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: The agent cannot query its database }
+      - alert: CopilotWriteOutcomeUnknown
+        expr: max(copilot_open_runs{status="OUTCOME_UNKNOWN"}) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $value }} approved writes may or may not have been executed" }
+      - alert: CopilotRunsStuck
+        expr: max(copilot_open_runs{status="RUNNING"}) > 0 and on() sum(increase(copilot_run_segments_total[15m])) == 0
+        for: 15m
+        labels: { severity: warning }
+        annotations: { summary: Runs are marked as running, but none has finished for 15 minutes }
+      - alert: CopilotModelFailing
+        expr: |
+          sum(rate(copilot_model_duration_seconds_count{outcome="unavailable"}[5m]))
+            / sum(rate(copilot_model_duration_seconds_count[5m])) > 0.1
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $value | humanizePercentage }} of model calls fail" }
+      - alert: CopilotRefusingRequests
+        expr: sum by (code) (rate(copilot_requests_refused_total{code!="SHUTTING_DOWN"}[10m])) > 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Requests are refused with {{ $labels.code }}" }
+      - alert: CopilotGatewayErrors
+        expr: |
+          sum by (code) (rate(copilot_skill_errors_total{code=~"UPSTREAM_.*|OUTCOME_UNKNOWN"}[10m]))
+            / on() group_left() sum(rate(copilot_skill_duration_seconds_count{skill=~"api.call.*"}[10m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $value | humanizePercentage }} of API calls fail with {{ $labels.code }}" }
+      - alert: CopilotPlatformErrors
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="copilot-backend", status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count{job="copilot-backend"}[5m])) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $value | humanizePercentage }} of platform requests answer 5xx" }

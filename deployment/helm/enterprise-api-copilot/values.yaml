@@ -99,6 +99,14 @@ retention:
 networkPolicy:
   enabled: true
 
+# Metrics and alerts for the Prometheus operator, traces for an OpenTelemetry collector.
+monitoring:
+  enabled: false # ServiceMonitors and a PrometheusRule (needs the operator's CRDs)
+  labels: {} # what your Prometheus selects on, for example { release: prometheus }
+  # Namespace labels that may reach the metrics ports through the network policies.
+  namespaceSelector: { kubernetes.io/metadata.name: monitoring }
+  otlpEndpoint: "" # for example http://otel-collector.monitoring:4318
+
 serviceAccount:
   annotations: {}
 
