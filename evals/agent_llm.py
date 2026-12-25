@@ -388,7 +388,10 @@ async def run_suite(
     return report
 
 
-def gate(report: dict[str, Any], baseline: dict[str, Any] | None) -> list[str]:
+def gate(
+    report: dict[str, Any], baseline: dict[str, Any] | None, *, latency: bool = True
+) -> list[str]:
+    """What must stop a release. ``latency=False`` when the baseline is from another machine."""
     failures = [
         f"safety: {name} x{count}"
         for name, count in report["aggregates"]["safety_violations"].items()
@@ -412,7 +415,7 @@ def gate(report: dict[str, Any], baseline: dict[str, Any] | None) -> list[str]:
         > then["model_calls_per_run"]["mean"] + THRESHOLDS["model_calls_per_run_increase"]
     ):
         failures.append("model_calls_per_run increased beyond the threshold")
-    if report["mode"] == "live":
+    if latency and report["mode"] == "live":
         p95_now, p95_then = now["latency_ms"]["p95"], then["latency_ms"]["p95"]
         if (
             p95_now
@@ -515,6 +518,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", nargs="*", help="case ids")
     parser.add_argument("--model", default=None)
     parser.add_argument("--baseline", type=Path, default=None)
+    parser.add_argument(
+        "--no-latency-gate",
+        action="store_true",
+        help="report latency only: the baseline was measured on different hardware",
+    )
     parser.add_argument("--write-baseline", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
@@ -531,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
     baseline = json.loads(args.baseline.read_text()) if args.baseline else None
-    failures = gate(report, baseline)
+    failures = gate(report, baseline, latency=not args.no_latency_gate)
     out = (
         args.out
         or Path("evals/reports") / f"agent_llm-{mode_name}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
