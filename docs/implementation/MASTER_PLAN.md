@@ -29,12 +29,8 @@ runs are open). Architecture: [ADR-0011](../adr/ADR-0011.md), [ADR-0012](../adr/
 
 ## 3. Ordered next steps
 
-1. Push, let CI run the replay and the live workflow; execute the PostgreSQL-gated tests.
-2. G3 live: a stronger default model, or planner support for multi-hop requests, then add the case to the suite.
-3. Spring Boot 4.x; asymmetric keys (or KMS) between platform and agent; OIDC against a real IdP.
-4. Phase 4: psycopg connection factory for `SqlRuntimeStore`; LangGraph adapter with a Postgres checkpointer.
-5. Phase 6: psycopg `Retriever`; semantic embedder behind `Embedder`; re-run paired RAG/selection evaluation.
-6. Web: accessibility tests, eval dashboard, a browser walkthrough of `./dev.sh --with-backend`.
+The production-readiness work and what is still open are in [`STATUS.md`](STATUS.md). The phase
+table above records the state of 2026-11-24.
 
 ## 4. Definition of Done (per feature)
 

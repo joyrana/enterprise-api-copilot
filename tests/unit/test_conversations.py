@@ -7,10 +7,11 @@ from typing import Any
 
 import pytest
 
+from ai.agent.checkpoints import InMemoryCheckpointStore
 from ai.agent.contracts import Entities, RunStatus
 from ai.agent.conversations import InMemoryConversationStore
 from ai.agent.grounding import collect_api_values, ground_call_arguments
-from ai.agent.orchestrator import InMemoryCheckpointStore, Orchestrator
+from ai.agent.orchestrator import Orchestrator
 from ai.api.runs import ConversationNotFoundError, RunService
 from ai.models.base import ScriptedModelProvider
 from ai.storage.sql_store import SqlRuntimeStore

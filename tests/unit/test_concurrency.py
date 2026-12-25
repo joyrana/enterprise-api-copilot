@@ -7,8 +7,9 @@ import json
 
 import pytest
 
+from ai.agent.checkpoints import InMemoryCheckpointStore
 from ai.agent.contracts import RunStatus
-from ai.agent.orchestrator import InMemoryCheckpointStore, Orchestrator
+from ai.agent.orchestrator import Orchestrator
 from ai.api.runs import RunNotFoundError, RunService
 from ai.api.sse import _frames, parse_last_event_id
 from ai.models.base import ModelRequest, ModelResponse, ScriptedModelProvider

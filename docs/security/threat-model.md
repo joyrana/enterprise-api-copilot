@@ -45,7 +45,7 @@ Status: **I** = implemented and tested in this repo; **P** = planned; **B** = bl
 | T13 | Supply chain | Lockfiles for Python and npm, actions pinned by commit, Dependabot, CodeQL, secret scan over full history, blocking gates for known vulnerabilities (pip-audit, npm audit, govulncheck, Trivy on images), least-privilege CI tokens | `.github/` | I |
 | T14 | Sensitive telemetry leakage | Spans carry sizes, counts, ids and `gen_ai.*` usage — never prompt text, payloads or tokens by default | `ai/telemetry.py` | I |
 | T15 | Model grants itself permissions | Principal comes from the caller context, never from model output; policy table is read-only at runtime | `skills/runtime/policy.py` | I |
-| T16 | Spoofed principal between platform and AI service | HS256 service token (aud `copilot-agent`, ≤5 min, required claims, pinned algorithm); principal only from verified claims, never request bodies | `ai/api/auth.py`, `ai/api/agent_app.py` | I (shared-secret; asymmetric/mTLS planned for production) |
+| T16 | Spoofed principal between platform and AI service | ES256 service token signed with a key only the platform has (ADR-0015; aud `copilot-agent`, ≤5 min, required claims, pinned algorithm); principal only from verified claims, never request bodies | `ai/api/auth.py`, `ai/api/agent_app.py` | I (shared-secret; asymmetric/mTLS planned for production) |
 | T18 | Approving something other than what was shown | Approval request must echo the displayed `action_hash` (409 on mismatch); approver needs `approval:grant`; per-run lock prevents double approval | `ai/api/runs.py` | I |
 | T19 | User token theft from CLI/web | CLI: config 0600 in 0700 dir, refuses world-readable config, tokens via stdin not argv, refuses tokens over plain HTTP to non-loopback hosts, no redirects. Web: sessionStorage (tab-scoped), same-origin only | `apps/cli/internal/{config,client}`, `apps/frontend/src/api/session.ts` | I (XSS hardening of the web app P) |
 | T21 | Untraceable incidents / log injection via trace ids | Only well-formed W3C `traceparent` values are accepted (all-zero ids rejected); spans export ids, durations and scalar attributes only | `ai/telemetry.py`, `ai/api/http.py` | I |
@@ -75,5 +75,5 @@ Status: **I** = implemented and tested in this repo; **P** = planned; **B** = bl
 - The model limiter is per process. Several agent replicas multiply the allowed concurrency; per-tenant quotas are not built.
 - The Spring backend has no default profile. Outside `local`/`test` it refuses to start with development sign-in enabled or without `COPILOT_OIDC_ISSUER_URI` (`SecureStartupCheck`).
 - Credentials pasted by a user are masked before a run is written to storage (`for_storage`). The exact arguments of a pending write are kept, because the approval is bound to their hash.
-- Service tokens use a shared HS256 secret; production should use asymmetric keys or mTLS.
+- One gateway credential per environment serves all tenants; path prefixes per tenant separate them (ADR-0014).
 - The local platform facade's dev-token endpoint is only safe because the facade refuses to run outside local/test mode.

@@ -23,6 +23,7 @@ from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, Field
 
+from ai.agent.checkpoints import CheckpointStore
 from ai.agent.contracts import (
     ModelUsageTotals,
     PendingApproval,
@@ -38,7 +39,7 @@ from ai.agent.conversations import (
     InMemoryConversationStore,
     build_context,
 )
-from ai.agent.orchestrator import CheckpointStore, Orchestrator
+from ai.agent.orchestrator import Orchestrator
 from ai.models.limiter import ModelBusyError
 from ai.storage.limits import UsageLimits
 from ai.storage.sql_store import SqlRuntimeStore

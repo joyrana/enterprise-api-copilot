@@ -21,8 +21,9 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from ai.agent.checkpoints import CheckpointStore, InMemoryCheckpointStore
 from ai.agent.contracts import RunStatus
-from ai.agent.orchestrator import CheckpointStore, InMemoryCheckpointStore, Orchestrator
+from ai.agent.orchestrator import Orchestrator
 from ai.api.audit import list_audit
 from ai.api.auth import TokenAuthority
 from ai.api.catalog import CatalogApi

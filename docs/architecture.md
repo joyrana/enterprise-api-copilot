@@ -23,6 +23,10 @@
 
 ---
 
+> **Original design, kept for reference.** It names parts that were not built (Redis, a separate
+> vector database, a LangGraph supervisor). For the system as it is, see
+> [architecture/overview.md](architecture/overview.md) and the [ADRs](adr/README.md).
+
 ## 1. System Overview
 
 Enterprise API Copilot is a multi-layer platform consisting of:

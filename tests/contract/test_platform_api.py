@@ -11,7 +11,7 @@ import jwt
 import pytest
 from starlette.testclient import TestClient
 
-from ai.agent.orchestrator import InMemoryCheckpointStore
+from ai.agent.checkpoints import InMemoryCheckpointStore
 from ai.api.platform_app import (
     PLATFORM_AUDIENCE,
     PLATFORM_ISSUER,

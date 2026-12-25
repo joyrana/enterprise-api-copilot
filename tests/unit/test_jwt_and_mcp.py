@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import time
 
 import jwt
+from mcp import StdioServerParameters
 from mcp.client import Client
+from mcp.client.stdio import stdio_client
 
 from skills.jwt.inspect import build_jwt_skill
 from skills.mcp_server import META_APPROVAL, META_IDEMPOTENCY, create_mcp_server
@@ -151,3 +156,22 @@ async def test_jwt_with_a_corrupted_signature_is_still_inspected() -> None:
         "token.inspect", {"token": "eyJhbGciOiJIUzI1NiJ9.bm90LWpzb24.x"}, h.ctx()
     )
     assert not garbage.ok and garbage.error and garbage.error.code is SkillErrorCode.INVALID_INPUT
+
+
+async def test_mcp_command_speaks_the_protocol_and_only_runs_locally() -> None:
+    env = {**os.environ, "COPILOT_MCP_USER": "vic:acme:viewer", "COPILOT_RUNTIME_MODE": "local"}
+    env.pop("COPILOT_STATE_DB", None)
+    command = StdioServerParameters(command=sys.executable, args=["-m", "ai.mcp"], env=env)
+    async with Client(stdio_client(command)) as client:
+        hits = await client.call_tool("api.search", {"query": "refund a payment"})
+        assert hits.structured_content
+        assert hits.structured_content["results"][0]["operation_id"] == "refundPayment"
+        denied = await client.call_tool("api.call.read", {"operation_id": "listPayments"})
+        assert denied.is_error  # a viewer
+    production = subprocess.run(
+        [sys.executable, "-m", "ai.mcp"],
+        env={**env, "COPILOT_RUNTIME_MODE": "production"},
+        capture_output=True,
+        text=True,
+    )
+    assert production.returncode == 1 and "only runs in local mode" in production.stderr

@@ -43,7 +43,7 @@ Closes #<!-- issue number -->
 
 ## Checklist
 
-- [ ] My code follows the [coding standards](docs/coding-standards.md)
+- [ ] My code follows the [coding standards](../docs/coding-standards.md)
 - [ ] I have added/updated unit tests
 - [ ] I have added/updated integration tests (for API changes)
 - [ ] All CI checks pass

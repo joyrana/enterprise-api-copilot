@@ -1,7 +1,45 @@
 # Implementation Status
 
-- **Last updated:** 2026-11-24 (session 4: LLM-agent production gaps G1–G15)
-- **Plan:** [`MASTER_PLAN.md`](MASTER_PLAN.md) · **Baseline audit:** [`AUDIT.md`](AUDIT.md) · **Decisions:** ADR-0011 (LLM-driven agent), ADR-0012 (Spring platform)
+- **Last updated:** 2026-12-25 (production readiness)
+- **Decisions:** [ADRs](../adr/README.md) · **Run it:** [deployment](../operations/deployment.md), [onboarding APIs](../operations/onboarding-apis.md), [releasing](../operations/releasing.md), [runbook](../operations/runbook.md)
+
+## Production readiness
+
+Each row is one pull request, stacked on the one above it.
+
+| PR | What changed | How it is checked |
+|---|---|---|
+| #12 | An approved write is sent at most once; a lost answer becomes `OUTCOME_UNKNOWN` and a person decides | `test_safe_writes.py` |
+| #13 | Secure defaults: no development sign-in by accident, pasted credentials masked in storage | `SecureStartupCheckTest`, `test_storage_redaction.py` |
+| #15 | Spring Boot 4.1 | contract suite against the jar |
+| #14 | CI that can be trusted: lockfile, pinned actions, blocking image scan, CodeQL, secret scan | the workflows |
+| #16 | Agent state on PostgreSQL | storage tests on both databases |
+| #17 | Runs survive restarts: leases, recovery, graceful shutdown, retention | `test_run_recovery.py` |
+| #18 | Policy file, second approver, private runs, audit trail (ADR-0013) | `test_policy_file.py`, contract suite |
+| #19 | Single sign-on in the web app and CLI | real Keycloak, `tests/oidc` |
+| #20 | Images, Compose stack, Helm chart | `deploy-test.yml`: an approved write through Compose and through the chart in kind |
+| #21 | Tenants publish their own API descriptions (ADR-0014) | `test_api_specs.py`, contract suite |
+| #22 | Any OpenAI-compatible model server, Claude, retries, shared limits | `test_model_http.py` |
+| #23 | Metrics, traces, alerts, dashboard; live event streams | `test_observability.py`, 300 open streams against Spring, `deploy-test.yml` |
+| #24 | Private signing key for the platform (ADR-0015); release workflow | `test_platform_keys.py`, `SigningKeyTest`, dry run on pull requests |
+| #25 | Dashboard with real data, MCP command, smaller orchestrator, these documents | Vitest, `test_jwt_and_mcp.py` |
+
+### Open
+
+- **Not run against the real thing:** a live Apigee organisation, the Claude and OpenAI-compatible
+  adapters with a real key, publishing and signing a release (needs a tag).
+- **Not measured with a live model:** the intent prompt for tenants with their own APIs, and
+  everything since the last live evaluation on 2026-11-24. `evals-live.yml` runs nightly once merged.
+- One gateway credential per environment, shared by all tenants. Path prefixes separate them.
+- DNS rebinding between the address check and the connection: limit egress in the network too.
+- The platform exports no spans of its own; it passes the trace on to the agent.
+- Documentation for `docs.search` is read from files at start-up; tenants cannot upload it.
+- No accessibility tests for the web app, no load test of the deployed stack beyond the streams.
+- LangGraph adapter, pretrained embeddings and a Maven wrapper: not built, and not needed to run.
+
+# History
+
+The sections below are the records of earlier sessions. They describe the state at that time.
 
 ## Environment
 
@@ -159,38 +197,3 @@ The prompts changed between the columns, so the second column's recordings are t
 | Live: platform + sandbox + mlx-lm, memory / clarify / async-SSE scenarios | see the gap table; two concurrent runs via the Vite proxy both completed |
 | `./dev.sh --with-backend`, then scripted requests through `localhost:3000` and the compiled CLI | works end to end on the real model (see the gap table) |
 | Not run | GitHub Actions workflows, Docker builds, pgvector tests, a browser walkthrough |
-
-## Security findings and remaining risks
-
-New controls this session: T16 (service-to-service auth), T18 (approve exactly what was
-shown), T19 (client token handling), T20 (request limits) — see `docs/security/threat-model.md`.
-
-Remaining:
-- Local PDP is a dev stand-in; the durable store is SQLite (single node) until the PostgreSQL driver is available.
-- Service tokens use a shared HS256 secret (production: asymmetric keys or mTLS).
-- DNS-rebinding window in outbound HTTP (mitigate with network egress policy).
-- Spring Boot 3.5.16 is past OSS support; Boot 4.x is the supported line (follow-up).
-- The model queue limiter is per process; the shared HMAC keys between Spring and the agent are the weakest link between them.
-- G3 live demonstration and the G15 workflows are open (see the gap table).
-- Dashboard page still shows placeholder "—" stats (labelled as not connected, no fake numbers).
-- Web app XSS hardening/CSP review pending its first real build.
-
-## Deferred work and dependencies
-
-| Item | Depends on |
-|---|---|
-| `uv.lock`, `package-lock.json`, Maven wrapper | registry access |
-| psycopg connection factory for `SqlRuntimeStore`; LangGraph adapter + Postgres checkpointer | PyPI |
-| psycopg `Retriever`; semantic embedder | PyPI (+ model host) |
-| Spring Boot 4.1 implementation of `platform-api.yaml`, run against `tests/contract/` | Maven Central |
-| Web: npm build, Vitest component + a11y tests, eval dashboard, real dashboard metrics | npm |
-| Live judge calibration run, independently labelled calibration items, more API-selection data | API key / second annotator |
-| OTel SDK exporter, collector + Grafana dashboards, container build verification | PyPI / Docker daemon |
-| GitHub integration skill | concrete use case |
-
-## Exact next step
-
-Push the branches and let `python-ci.yml` (replay) and `evals-live.yml` (dispatch) run; click through
-chat, clarification and approval in a browser against `./dev.sh --with-backend`. Then:
-a stronger default model or a hint strategy that lets the planner finish multi-hop requests (G3),
-Spring Boot 4.x, asymmetric keys between platform and agent, and the LangGraph adapter.

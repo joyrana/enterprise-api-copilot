@@ -20,7 +20,7 @@ import pytest
 import uvicorn
 from pydantic import SecretStr
 
-from ai.agent.orchestrator import FileCheckpointStore
+from ai.agent.checkpoints import FileCheckpointStore
 from ai.api.platform_app import PlatformConfig, create_platform_app
 from ai.bootstrap import Settings, build_services
 from sandbox.app import SandboxConfig, create_app
