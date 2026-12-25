@@ -34,7 +34,7 @@ orchestration = [
 ]
 postgres = ["psycopg[binary,pool]>=3.3,<4"]
 telemetry = ["opentelemetry-api>=1.44,<2", "opentelemetry-sdk>=1.44,<2", "opentelemetry-exporter-otlp-proto-http>=1.44,<2"]
-anthropic = ["anthropic>=1.0,<2"]
+anthropic = ["anthropic>=1.0,<3"]
 openai = ["openai>=2,<4"]
 dev = [
     "pytest>=9,<10",
