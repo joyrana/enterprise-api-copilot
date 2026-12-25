@@ -624,7 +624,7 @@ class Orchestrator:
         if isinstance(exc, ModelUnavailableError):
             message = (
                 f"The language model ({model}) is unavailable, so I can't answer this request: "
-                f"{exc}. Start the model server and try again."
+                f"{exc}. Please try again later."
             )
         else:
             message = (

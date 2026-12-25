@@ -66,6 +66,10 @@ spec:
             - { name: COPILOT_LLM_BASE_URL, value: {{ .Values.agent.llm.baseUrl | quote }} }
             - { name: COPILOT_LLM_MODEL, value: {{ .Values.agent.llm.model | quote }} }
             - { name: COPILOT_LLM_CONCURRENCY, value: {{ .Values.agent.llm.concurrency | quote }} }
+            - { name: COPILOT_RUNS_PER_MINUTE, value: {{ .Values.agent.limits.runsPerMinute | quote }} }
+            {{- with .Values.agent.limits.tokensPerDay }}
+            - { name: COPILOT_TOKENS_PER_DAY, value: {{ toJson . | quote }} }
+            {{- end }}
             {{- with .Values.apiPaths }}
             - { name: COPILOT_API_PATHS, value: {{ toJson . | quote }} }
             {{- end }}

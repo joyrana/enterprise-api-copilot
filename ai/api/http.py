@@ -27,6 +27,7 @@ from ai.api.runs import (
     ShuttingDownError,
 )
 from ai.models.limiter import ModelBusyError
+from ai.storage.limits import QuotaExceededError
 from ai.telemetry import parse_traceparent, trace_scope
 from skills.runtime.contracts import Principal
 
@@ -112,6 +113,10 @@ def endpoint(
             busy = error(request, rid, 429, "MODEL_BUSY", str(exc))
             busy.headers["Retry-After"] = str(exc.retry_after_s)
             return busy
+        except QuotaExceededError as exc:
+            refused = error(request, rid, 429, exc.code, str(exc))
+            refused.headers["Retry-After"] = str(exc.retry_after_s)
+            return refused
         except ShuttingDownError as exc:
             restarting = error(request, rid, 503, "SHUTTING_DOWN", str(exc))
             restarting.headers["Retry-After"] = "5"

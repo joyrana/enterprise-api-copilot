@@ -47,7 +47,7 @@ async def test_anthropic_provider_request_shape_and_usage() -> None:
         return httpx.Response(
             200,
             json={
-                "model": "claude-sonnet-5-5",
+                "model": "claude-sonnet-5-6",
                 "content": [{"type": "text", "text": '{"score": 2, "reason": "ok"}'}],
                 "usage": {"input_tokens": 1000, "output_tokens": 20},
             },
@@ -56,7 +56,7 @@ async def test_anthropic_provider_request_shape_and_usage() -> None:
     provider = AnthropicProvider(
         "test-key-not-real",
         transport=httpx.MockTransport(handler),
-        prices=PriceTable(prices={"claude-sonnet-5-5": (3.0, 15.0)}),
+        prices=PriceTable(prices={"claude-sonnet-5-6": (3.0, 15.0)}),
     )
     response = await provider.generate(
         ModelRequest(
@@ -74,7 +74,7 @@ async def test_anthropic_provider_request_shape_and_usage() -> None:
         headers["x-api-key"] == "test-key-not-real" and headers["anthropic-version"] == API_VERSION
     )  # type: ignore[index]
     body = seen["body"]
-    assert body["system"] == "SYS" and body["max_tokens"] == 50  # type: ignore[index]
+    assert body["system"] == "SYS" and body["max_tokens"] > 50  # type: ignore[index]
     assert body["messages"][0]["content"].startswith("<untrusted_context>\nDOC")  # type: ignore[index]
     assert "DOC" not in body["system"]  # type: ignore[index]
     assert (

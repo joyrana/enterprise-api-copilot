@@ -243,10 +243,13 @@ Configuration uses environment variables (12-factor). Copy [`.env.example`](.env
 | `COPILOT_STATE_DB` | SQLite path for durable runs, approvals and idempotency (required by the agent service) | unset = in-memory |
 | `COPILOT_GATEWAY_<ENV>_*` | Gateway base URL, token URL and client credentials for each environment | — |
 | `COPILOT_TRACE_JSON` | `1` emits JSON-lines spans on the `copilot.trace` logger | off |
-| `COPILOT_LLM_PROVIDER` | Agent model: `mlx` (local mlx-lm server), `anthropic` or `none` (deterministic) | `mlx` |
+| `COPILOT_LLM_PROVIDER` | Agent model: `mlx` (local mlx-lm server), `openai` (vLLM, LiteLLM or any server with the OpenAI chat API), `anthropic` or `none` (deterministic) | `mlx` |
+| `COPILOT_LLM_API_KEY` | Key for `openai` or `anthropic`; only sent over HTTPS unless `COPILOT_LLM_ALLOW_HTTP=true` | — |
+| `COPILOT_LLM_PRICES` | JSON: model to `[input, output]` USD per million tokens, for cost records | — |
+| `COPILOT_RUNS_PER_MINUTE` / `COPILOT_TOKENS_PER_DAY` | Limits shared by all replicas: runs per user, model tokens per tenant (a number or JSON per tenant) | `30` / no limit |
 | `COPILOT_LLM_MODEL` / `COPILOT_LLM_BASE_URL` | Model and OpenAI-compatible server URL | `mlx-community/Qwen3-4B-Instruct-2507-4bit` / `http://127.0.0.1:8000` |
 | `COPILOT_LLM_TIMEOUT_S` | Timeout for each model call | `120` |
-| `COPILOT_LLM_CONCURRENCY` / `COPILOT_LLM_QUEUE_MAX` | Model calls in flight (mlx-lm serves one) / runs allowed to queue before new runs get `429` + `Retry-After` | `1` / `8` |
+| `COPILOT_LLM_CONCURRENCY` / `COPILOT_LLM_QUEUE_MAX` | Model calls in flight per process (mlx-lm serves one) / runs allowed to queue before new runs get `429` + `Retry-After` | `1` for mlx, else `8` / `8` |
 | `COPILOT_LLM_TRACE_PAYLOADS` | `1` writes redacted, capped prompts/replies to a local file (`COPILOT_LLM_TRACE_FILE`) | off |
 | `COPILOT_SERVICE_TOKEN_KEY` / `COPILOT_APPROVAL_KEY` (Spring) | The Spring backend signs service and approval tokens with the same keys the agent verifies with | — |
 | `COPILOT_AGENT_URL`, `COPILOT_DEV_TOKEN_ENABLED`, `COPILOT_OIDC_ISSUER_URI` (Spring) | Agent service URL · local sign-in endpoint · verify tokens against an OIDC issuer instead | `http://127.0.0.1:8001` / off / unset |
