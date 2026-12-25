@@ -1,0 +1,14 @@
+title = "Enterprise API Copilot"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic credentials used by redaction tests, evaluations and documentation"
+paths = [
+  '''^tests/''',
+  '''^evals/(datasets|corpora)/''',
+  '''^apps/backend/src/test/''',
+  '''^apps/cli/.*_test\.go$''',
+  '''^apps/frontend/src/.*\.(test|nodetest)\.tsx?$''',
+]

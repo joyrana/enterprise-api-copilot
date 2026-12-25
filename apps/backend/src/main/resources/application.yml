@@ -3,12 +3,11 @@ spring:
     name: copilot-platform-spring
 
   profiles:
-    active: ${APP_ENV:local}
+    # No default: development sign-in exists only in the explicitly chosen "local" profile.
+    active: ${APP_ENV:}
 
   jackson:
     default-property-inclusion: non_null
-    serialization:
-      write-dates-as-timestamps: false
     deserialization:
       # Unknown request fields are a 400, as in the contract (additionalProperties: false).
       fail-on-unknown-properties: true

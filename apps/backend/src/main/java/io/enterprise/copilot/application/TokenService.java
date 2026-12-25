@@ -47,7 +47,11 @@ public class TokenService {
    */
   public TokenService(CopilotProperties properties) {
     this.properties = properties;
-    this.platformEncoder = encoder(properties.auth().tokenKey(), "copilot.auth.token-key");
+    // With an OIDC issuer this service signs no user tokens, so it needs no key for them.
+    this.platformEncoder =
+        properties.auth().usesOidc()
+            ? null
+            : encoder(properties.auth().tokenKey(), "copilot.auth.token-key");
     this.serviceEncoder = encoder(properties.agent().serviceKey(), "copilot.agent.service-key");
   }
 
@@ -67,6 +71,9 @@ public class TokenService {
    * @return the signed token
    */
   public String issuePlatformToken(Caller caller) {
+    if (platformEncoder == null) {
+      throw new IllegalStateException("user tokens are issued by the OIDC provider");
+    }
     return sign(
         platformEncoder, caller, properties.auth().audience(), properties.auth().maxTtlSeconds());
   }

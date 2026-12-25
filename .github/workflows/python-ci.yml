@@ -7,9 +7,9 @@ name: Python CI
 on:
   push:
     branches: [main]
-    paths: ["ai/**", "skills/**", "evals/**", "sandbox/**", "tests/**", "pyproject.toml", ".github/workflows/python-ci.yml"]
+    paths: ["ai/**", "skills/**", "evals/**", "sandbox/**", "tests/**", "pyproject.toml", "uv.lock", ".github/workflows/python-ci.yml"]
   pull_request:
-    paths: ["ai/**", "skills/**", "evals/**", "sandbox/**", "tests/**", "pyproject.toml", ".github/workflows/python-ci.yml"]
+    paths: ["ai/**", "skills/**", "evals/**", "sandbox/**", "tests/**", "pyproject.toml", "uv.lock", ".github/workflows/python-ci.yml"]
 
 permissions:
   contents: read
@@ -44,30 +44,30 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-      - name: Install
-        # TODO(lockfile): switch to `uv sync --locked` once uv.lock is generated (PyPI was
-        # unreachable in the session that introduced this workflow; see STATUS.md).
-        run: pip install -e ".[dev,telemetry]"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install (exact versions from uv.lock)
+        run: uv sync --locked --extra dev --extra telemetry --extra postgres
+      - name: Known vulnerabilities
+        run: uvx pip-audit --disable-pip --require-hashes -r <(uv export --locked --all-extras --no-emit-project -q)
       - name: Lint
         run: |
-          ruff check ai skills evals sandbox tests
-          ruff format --check ai skills evals sandbox tests
+          uv run --no-sync ruff check ai skills evals sandbox tests
+          uv run --no-sync ruff format --check ai skills evals sandbox tests
       - name: Type check
-        run: mypy
+        run: uv run --no-sync mypy
       - name: Tests
-        run: pytest -m "not live"
+        run: uv run --no-sync pytest -m "not live"
       - name: Smoke evaluation (safety gates are hard failures)
-        run: python -m evals run --suite smoke --out evals/reports/smoke
+        run: uv run --no-sync python -m evals run --suite smoke --out evals/reports/smoke
       - name: LLM agent evaluation (replay of recorded model outputs; safety gate)
         run: >-
-          python -m evals agent-llm --replay
+          uv run --no-sync python -m evals agent-llm --replay
           --baseline docs/evaluation/agent_llm_baseline.json
           --out evals/reports/agent-llm-replay
       - name: Retrieval ablation (held-out split) and judge harness
         run: |
-          python -m evals.ablation --split test --out evals/reports/ablation-test
-          python -m evals.judge calibrate --out evals/reports/judge
+          uv run --no-sync python -m evals.ablation --split test --out evals/reports/ablation-test
+          uv run --no-sync python -m evals.judge calibrate --out evals/reports/judge
       - name: Upload evaluation report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

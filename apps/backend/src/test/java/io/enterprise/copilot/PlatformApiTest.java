@@ -16,8 +16,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import io.enterprise.copilot.application.AgentGateway;
 import io.enterprise.copilot.application.Caller;
@@ -32,9 +30,9 @@ import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
@@ -47,6 +45,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** The platform API against a scripted agent service, with the real security chain and H2. */
 @SpringBootTest
@@ -223,6 +223,17 @@ class PlatformApiTest {
     assertThat(generated).startsWith("req_");
     assertThat(mapper.readTree(bad.getResponse().getContentAsString()).get("requestId").asText())
         .isEqualTo(generated);
+  }
+
+  @Test
+  void aBodyWithoutADeclaredLengthIsRefused() throws Exception {
+    mvc.perform(
+            post("/api/v1/auth/dev-token")
+                .header("Transfer-Encoding", "chunked")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"subject\":\"priya\"}"))
+        .andExpect(status().is(411))
+        .andExpect(jsonPath("$.code").value("LENGTH_REQUIRED"));
   }
 
   // ── runs ──────────────────────────────────────────────────────────────────

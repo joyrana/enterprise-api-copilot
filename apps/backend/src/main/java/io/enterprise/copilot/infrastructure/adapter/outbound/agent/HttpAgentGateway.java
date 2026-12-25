@@ -6,9 +6,6 @@
  */
 package io.enterprise.copilot.infrastructure.adapter.outbound.agent;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.enterprise.copilot.application.AgentGateway;
 import io.enterprise.copilot.application.ApiException;
 import io.enterprise.copilot.application.Caller;
@@ -27,6 +24,9 @@ import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriUtils;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** {@link AgentGateway} over the JDK HTTP client. */
 @Component
@@ -94,7 +94,7 @@ public class HttpAgentGateway implements AgentGateway {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw unavailable(e);
-    } catch (JsonProcessingException e) {
+    } catch (JacksonException e) {
       throw new ApiException(
           HttpStatus.BAD_GATEWAY,
           "AGENT_INVALID_RESPONSE",

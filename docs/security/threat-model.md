@@ -42,7 +42,7 @@ Status: **I** = implemented and tested in this repo; **P** = planned; **B** = bl
 | T10 | Path traversal in doc ingestion | Ingestion reads only under a configured root; resolved paths must stay inside it | `ai/knowledge/ingest.py` | I |
 | T11 | Unsafe generated-code execution | Generated snippets are returned as text only; no evaluation path exists | design | I |
 | T12 | Replay / duplicate side effects | Idempotency keys required for WRITE/DESTRUCTIVE; conflicting reuse rejected; sandbox honours `Idempotency-Key` | `skills/runtime/idempotency.py`, `sandbox/app.py` | I |
-| T13 | Supply chain | Pinned ranges, lockfiles, Dependabot, Trivy pinned by version, least-privilege CI tokens | `.github/` | P (lockfiles B: registries unreachable) |
+| T13 | Supply chain | Lockfiles for Python and npm, actions pinned by commit, Dependabot, CodeQL, secret scan over full history, blocking gates for known vulnerabilities (pip-audit, npm audit, govulncheck, Trivy on images), least-privilege CI tokens | `.github/` | I |
 | T14 | Sensitive telemetry leakage | Spans carry sizes, counts, ids and `gen_ai.*` usage — never prompt text, payloads or tokens by default | `ai/telemetry.py` | I |
 | T15 | Model grants itself permissions | Principal comes from the caller context, never from model output; policy table is read-only at runtime | `skills/runtime/policy.py` | I |
 | T16 | Spoofed principal between platform and AI service | HS256 service token (aud `copilot-agent`, ≤5 min, required claims, pinned algorithm); principal only from verified claims, never request bodies | `ai/api/auth.py`, `ai/api/agent_app.py` | I (shared-secret; asymmetric/mTLS planned for production) |
@@ -73,6 +73,7 @@ Status: **I** = implemented and tested in this repo; **P** = planned; **B** = bl
 - The default model runs locally (mlx-lm), so no data leaves the machine; the Anthropic adapter is opt-in and its provider terms are not assessed. Secret masking is pattern-based and lossy, so a credential with an unknown shape can still reach a provider.
 - A 4B model is wrong or malformed some of the time. That costs usefulness (retries, refused steps, a clarification), never authorization — but the approval summary a human reads is the last check on a grounded-but-wrong value.
 - The model limiter is per process. Several agent replicas multiply the allowed concurrency; per-tenant quotas are not built.
-- The Spring backend's dev-token endpoint is off unless `copilot.auth.dev-token-enabled` is set (the `local` profile); production must configure `copilot.auth.oidc-issuer-uri`.
+- The Spring backend has no default profile. Outside `local`/`test` it refuses to start with development sign-in enabled or without `COPILOT_OIDC_ISSUER_URI` (`SecureStartupCheck`).
+- Credentials pasted by a user are masked before a run is written to storage (`for_storage`). The exact arguments of a pending write are kept, because the approval is bound to their hash.
 - Service tokens use a shared HS256 secret; production should use asymmetric keys or mTLS.
 - The local platform facade's dev-token endpoint is only safe because the facade refuses to run outside local/test mode.

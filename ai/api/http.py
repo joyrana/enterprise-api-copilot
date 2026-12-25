@@ -61,9 +61,11 @@ async def parse_body(request: Request, model: type[M]) -> M:
     length = request.headers.get("content-length")
     if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
         raise ApiProblemError(413, "PAYLOAD_TOO_LARGE", "request body too large")
-    raw = await request.body()
-    if len(raw) > MAX_BODY_BYTES:
-        raise ApiProblemError(413, "PAYLOAD_TOO_LARGE", "request body too large")
+    raw = b""
+    async for chunk in request.stream():  # chunked bodies have no declared length
+        raw += chunk
+        if len(raw) > MAX_BODY_BYTES:
+            raise ApiProblemError(413, "PAYLOAD_TOO_LARGE", "request body too large")
     try:
         return model.model_validate_json(raw or b"{}")
     except ValidationError as exc:

@@ -6,10 +6,10 @@
  */
 package io.enterprise.copilot.application;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Map;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Port to the agent service ({@code contracts/openapi/agent-service.yaml}). Every call carries a

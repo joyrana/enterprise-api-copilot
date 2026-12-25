@@ -9,7 +9,6 @@ package io.enterprise.copilot.infrastructure.adapter.outbound;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.enterprise.copilot.application.AgentGateway;
 import io.enterprise.copilot.application.ApiException;
@@ -27,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
 
 /** The real HTTP client against a local stub of the agent service. */
 class HttpAgentGatewayTest {

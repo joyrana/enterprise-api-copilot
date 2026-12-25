@@ -6,7 +6,6 @@
  */
 package io.enterprise.copilot.infrastructure.adapter.inbound.rest;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import io.enterprise.copilot.application.AgentGateway;
 import io.enterprise.copilot.application.ApiException;
 import io.enterprise.copilot.application.Caller;
@@ -20,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 /** Conversations (memory for follow-up turns), owned by the agent service per tenant. */
 @RestController
