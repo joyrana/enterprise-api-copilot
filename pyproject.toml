@@ -31,7 +31,7 @@ orchestration = [
     "langgraph-checkpoint-postgres>=2,<4",
     "fastapi>=0.120,<1",
 ]
-postgres = ["psycopg[binary]>=3.3,<4"]
+postgres = ["psycopg[binary,pool]>=3.3,<4"]
 telemetry = ["opentelemetry-api>=1.44,<2", "opentelemetry-sdk>=1.44,<2"]
 anthropic = ["anthropic>=1.0,<2"]
 openai = ["openai>=2,<4"]

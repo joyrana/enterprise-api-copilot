@@ -8,10 +8,9 @@ One SQL store implements three runtime interfaces:
   id under a primary key, so two processes cannot both consume the same approval;
 * ``IdempotencyStore`` — results keyed by ``(tenant_id, key)``.
 
-It runs today on the standard library's ``sqlite3`` (local/dev, WAL mode). The SQL is
-portable (``ON CONFLICT``, bound parameters) and the schema has a PostgreSQL twin in
-``ai/storage/sql/V001__runtime.postgres.sql``; a psycopg connection factory plugs in
-through :class:`SqlDialect` when the driver can be installed (STATUS.md).
+SQLite (standard library, WAL mode) serves local and single-node use; PostgreSQL (psycopg and
+a connection pool) serves everything else, including several agent replicas. Both run the same
+statements; ``COPILOT_STATE_DB`` selects one (a file path or a ``postgresql://`` URL).
 
 Concurrency note: the per-key ``asyncio.Lock`` serialises idempotent execution inside one
 process. Across processes the write ledger (``runtime_writes``) does: ``begin`` claims a key
@@ -21,6 +20,7 @@ with one conditional upsert, so of two processes holding two valid approvals onl
 from __future__ import annotations
 
 import asyncio
+import re
 import sqlite3
 import threading
 import time
@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 from ai.agent.contracts import RunState, for_storage
 from ai.agent.conversations import Conversation
@@ -136,7 +137,39 @@ STATEMENTS: dict[str, str] = {
         "WHERE tenant_id = ? AND action_hash = ? AND idem_key <> ? "
         "AND status IN ('IN_PROGRESS', 'UNKNOWN') ORDER BY updated_at LIMIT 1"
     ),
+    "acquire_run": (
+        "UPDATE runtime_runs SET lease_owner = ?, lease_until = ? WHERE run_id = ? "
+        "AND (lease_owner IS NULL OR lease_until <= ? OR lease_owner = ?)"
+    ),
+    "release_run": (
+        "UPDATE runtime_runs SET lease_owner = NULL, lease_until = NULL "
+        "WHERE run_id = ? AND lease_owner = ?"
+    ),
+    "purge_runs": (
+        "DELETE FROM runtime_runs WHERE updated_at < ? "
+        "AND status IN ('COMPLETED', 'REJECTED', 'FAILED')"
+    ),
+    "purge_conversation_runs": (
+        "DELETE FROM runtime_conversation_runs WHERE added_at < ? "
+        "AND run_id NOT IN (SELECT run_id FROM runtime_runs)"
+    ),
+    "purge_conversations": (
+        "DELETE FROM runtime_conversations WHERE created_at < ? "
+        "AND conversation_id NOT IN (SELECT conversation_id FROM runtime_conversation_runs)"
+    ),
+    "purge_idempotency": "DELETE FROM runtime_idempotency WHERE created_at < ?",
+    "purge_writes": (
+        "DELETE FROM runtime_writes WHERE updated_at < ? AND status IN ('DONE', 'CLOSED')"
+    ),
 }
+# In this order: a conversation goes when its last run has gone.
+PURGES = (
+    "purge_runs",
+    "purge_conversation_runs",
+    "purge_conversations",
+    "purge_idempotency",
+    "purge_writes",
+)
 
 
 @dataclass(frozen=True)
@@ -159,47 +192,26 @@ def _created_at(state: RunState) -> float:
     return state.started_at
 
 
-class SqlRuntimeStore:
-    def __init__(
-        self,
-        connect: Callable[[], Any],
-        dialect: SqlDialect = SQLITE,
-        *,
-        clock: Callable[[], float] = time.time,
-    ) -> None:
-        self._conn = connect()
-        self._dialect = dialect
-        self._clock = clock
+class _SqliteDatabase:
+    """One shared connection: SQLite serialises writers anyway."""
+
+    def __init__(self, path: Path | str) -> None:
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._conn.execute("PRAGMA journal_mode=WAL")
         self._mutex = threading.Lock()
-        self._locks: dict[tuple[str, str], asyncio.Lock] = {}
-
-    @classmethod
-    def sqlite(cls, path: Path | str, **kw: Any) -> SqlRuntimeStore:
-        def connect() -> sqlite3.Connection:
-            if str(path) != ":memory:":
-                Path(path).parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
-            conn.execute("PRAGMA busy_timeout=5000")
-            conn.execute("PRAGMA journal_mode=WAL")
-            # IMMEDIATE takes the write lock first, so processes starting together queue up
-            # (busy_timeout) instead of failing with "database is locked".
-            cur = conn.cursor()
-            cur.execute("BEGIN IMMEDIATE")
-            try:
-                apply_migrations(cur, "sqlite")
-            except BaseException:
-                cur.execute("ROLLBACK")
-                raise
-            cur.execute("COMMIT")
-            return conn
-
-        return cls(connect, SQLITE, **kw)
+        with self.transaction() as cur:
+            apply_migrations(cur, "sqlite")
 
     @contextmanager
-    def _tx(self) -> Iterator[Any]:
+    def transaction(self) -> Iterator[Any]:
         with self._mutex:
             cur = self._conn.cursor()
-            cur.execute("BEGIN IMMEDIATE" if self._dialect is SQLITE else "BEGIN")
+            # IMMEDIATE takes the write lock first, so processes queue up (busy_timeout)
+            # instead of failing with "database is locked".
+            cur.execute("BEGIN IMMEDIATE")
             try:
                 yield cur
             except BaseException:
@@ -208,11 +220,131 @@ class SqlRuntimeStore:
             else:
                 cur.execute("COMMIT")
 
-    def _query(self, sql: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
+    @contextmanager
+    def reading(self) -> Iterator[Any]:
         with self._mutex:
-            cur = self._conn.cursor()
+            yield self._conn.cursor()
+
+    def close(self) -> None:
+        with self._mutex:
+            self._conn.close()
+
+
+_SCHEMA_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_MIGRATION_LOCK = 7_305_519_283_401  # arbitrary key of pg_advisory_xact_lock
+
+
+class _PostgresDatabase:
+    """A connection pool. The tables live in their own schema, so the platform's Flyway
+    migrations can share the database without seeing them."""
+
+    def __init__(self, url: str, *, schema: str = "copilot_agent", max_connections: int = 10):
+        from psycopg_pool import ConnectionPool
+
+        if not _SCHEMA_NAME.match(schema):
+            raise ValueError("invalid PostgreSQL schema name")
+        self._pool = ConnectionPool(
+            url,
+            min_size=1,
+            max_size=max_connections,
+            timeout=10,
+            kwargs={"options": f"-c search_path={schema}", "application_name": "copilot-agent"},
+            check=ConnectionPool.check_connection,  # replace connections a failover has cut
+            open=False,
+        )
+        self._pool.open(wait=True, timeout=30)
+        with self.transaction() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", (_MIGRATION_LOCK,))
+            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+            apply_migrations(cur, "postgres")
+
+    @contextmanager
+    def transaction(self) -> Iterator[Any]:
+        with self._pool.connection() as conn, conn.cursor() as cur:
+            yield cur  # the pool commits, or rolls back on an exception
+
+    reading = transaction
+
+    def close(self) -> None:
+        self._pool.close()
+
+
+class SqlRuntimeStore:
+    def __init__(
+        self,
+        database: _SqliteDatabase | _PostgresDatabase,
+        dialect: SqlDialect = SQLITE,
+        *,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._db = database
+        self._dialect = dialect
+        self._clock = clock
+        self._locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+
+    @classmethod
+    def sqlite(cls, path: Path | str, **kw: Any) -> SqlRuntimeStore:
+        return cls(_SqliteDatabase(path), SQLITE, **kw)
+
+    @classmethod
+    def postgres(cls, url: str, *, schema: str = "copilot_agent", **kw: Any) -> SqlRuntimeStore:
+        return cls(_PostgresDatabase(url, schema=schema), POSTGRES, **kw)
+
+    @classmethod
+    def open(cls, target: str, **kw: Any) -> SqlRuntimeStore:
+        """``postgresql://…`` opens PostgreSQL; anything else is a SQLite file."""
+        if target.startswith(("postgresql://", "postgres://")):
+            return cls.postgres(target, **kw)
+        return cls.sqlite(target, **kw)
+
+    @contextmanager
+    def _tx(self) -> Iterator[Any]:
+        with self._db.transaction() as cur:
+            yield cur
+
+    def _query(self, sql: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
+        with self._db.reading() as cur:
             cur.execute(self._dialect.q(sql), params)
             return list(cur.fetchall())
+
+    def ping(self) -> None:
+        """Raise if the database cannot answer."""
+        self._query("SELECT 1", ())
+
+    # ── run leases ───────────────────────────────────────────────────────────
+    def acquire_run(self, run_id: str, owner: str, lease_s: float) -> bool:
+        """Take the exclusive right to change a run, across processes, until the lease ends."""
+        now = self._clock()
+        with self._tx() as cur:
+            cur.execute(
+                self._dialect.q(STATEMENTS["acquire_run"]),
+                (owner, now + lease_s, run_id, now, owner),
+            )
+            return bool(cur.rowcount == 1)
+
+    def release_run(self, run_id: str, owner: str) -> None:
+        with self._tx() as cur:
+            cur.execute(self._dialect.q(STATEMENTS["release_run"]), (run_id, owner))
+
+    # ── retention ────────────────────────────────────────────────────────────
+    def purge(self, older_than_s: float, *, dry_run: bool = False) -> dict[str, int]:
+        """Delete finished work older than ``older_than_s``.
+
+        Runs that still wait for somebody, and writes whose outcome is unknown, are kept.
+        """
+        cutoff = self._clock() - older_than_s
+        counts: dict[str, int] = {}
+        with self._tx() as cur:
+            for name in PURGES:
+                where = STATEMENTS[name]
+                table = where.split()[2]
+                cur.execute(
+                    self._dialect.q(where.replace("DELETE", "SELECT COUNT(*)", 1)), (cutoff,)
+                )
+                counts[table] = int(cur.fetchone()[0])
+                if not dry_run:
+                    cur.execute(self._dialect.q(where), (cutoff,))
+        return counts
 
     # ── CheckpointStore ──────────────────────────────────────────────────────
     def save(self, state: RunState) -> None:
@@ -343,5 +475,4 @@ class SqlRuntimeStore:
         return self._locks.setdefault((tenant_id, key), asyncio.Lock())
 
     def close(self) -> None:
-        with self._mutex:
-            self._conn.close()
+        self._db.close()

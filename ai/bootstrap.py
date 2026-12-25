@@ -9,8 +9,9 @@ Configuration is read from environment variables (see ``.env.example``):
 ``COPILOT_ENVIRONMENTS``     comma list of enabled environments (default ``sandbox``)
 ``COPILOT_WRITE_ENVIRONMENTS`` comma list accepting writes (default ``sandbox``)
 ``COPILOT_GATEWAY_<ENV>_BASE_URL`` / ``_TOKEN_URL`` / ``_CLIENT_ID`` / ``_CLIENT_SECRET``
-``COPILOT_STATE_DB``         SQLite path for durable runs, single-use approvals and
-                             idempotency (in-memory when unset)
+``COPILOT_STATE_DB``         durable runs, single-use approvals and idempotency: a
+                             ``postgresql://`` URL, or a SQLite path for a single process
+                             (in-memory when unset)
 ``COPILOT_GATEWAY_<ENV>_INSECURE_LOCAL`` ``true`` to allow plain-HTTP/private address for a
                              local sandbox host only
 ``COPILOT_LLM_PROVIDER``     ``mlx`` (default) | ``anthropic`` | ``none`` (deterministic only)
@@ -81,7 +82,8 @@ class Settings(BaseModel):
     docs_analyzer: str = "stem"  # stem | plain
     public_docs_dir: Path | None = SANDBOX_DIR / "docs" / "public"
     tenant_docs_dir: Path | None = SANDBOX_DIR / "docs" / "tenants"
-    state_db: Path | None = None  # durable runs/approvals/idempotency (SQLite); None = in-memory
+    # Durable runs/approvals/idempotency: a SQLite path or postgresql:// URL; None = in-memory.
+    state_db: str | None = Field(default=None, repr=False)
     max_response_bytes: int = 1_000_000
     http_timeout_s: float = 10.0
     llm_provider: str = "none"  # mlx | anthropic | none
@@ -124,7 +126,7 @@ class Settings(BaseModel):
             write_environments=split("COPILOT_WRITE_ENVIRONMENTS", "sandbox"),
             gateways=gateways,
             insecure_local_gateways=frozenset(insecure),
-            state_db=Path(env["COPILOT_STATE_DB"]) if env.get("COPILOT_STATE_DB") else None,
+            state_db=env.get("COPILOT_STATE_DB") or None,
             llm_provider=env.get("COPILOT_LLM_PROVIDER", "").strip().lower() or "mlx",
             llm_model=env.get("COPILOT_LLM_MODEL") or None,
             llm_base_url=env.get("COPILOT_LLM_BASE_URL") or None,
@@ -210,7 +212,7 @@ def build_services(
             "LocalPolicyEngine is a development stand-in (ADR-0005)"
         )
     telemetry = Telemetry(recorder)
-    state = SqlRuntimeStore.sqlite(settings.state_db) if settings.state_db else None
+    state = SqlRuntimeStore.open(settings.state_db) if settings.state_db else None
     http = SafeHttpClient(_outbound_policy(settings), transport=transport, resolver=resolver)
     gateway = ApiGateway(settings.gateways, http)
 
