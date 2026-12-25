@@ -3,20 +3,16 @@ name: Java Build
 on:
   push:
     branches: [main]
+  pull_request:
     paths:
+      - 'ai/**'
+      - 'skills/**'
       - 'apps/backend/**'
       - 'contracts/**'
       - 'tests/contract/**'
       - 'tests/oidc/**'
       - 'deployment/keycloak/**'
       - '.github/workflows/java-build.yml'
-  pull_request:
-    paths:
-      - 'apps/backend/**'
-      - 'contracts/**'
-      - 'tests/contract/**'
-      - 'tests/oidc/**'
-      - 'deployment/keycloak/**'
 
 permissions:
   contents: read

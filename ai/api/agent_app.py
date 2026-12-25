@@ -12,6 +12,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime
 
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -33,6 +34,7 @@ from ai.metrics import CONTENT_TYPE_LATEST, watch
 from ai.metrics import render as render_metrics
 from ai.models.base import model_reachable
 from skills.runtime.contracts import Principal
+from skills.runtime.keys import load_public_keys
 
 _log = logging.getLogger("copilot.api")
 SERVICE_ISSUER = "copilot-platform"
@@ -64,20 +66,28 @@ class _Reject(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
-def service_authority(key: bytes) -> TokenAuthority:
+def service_authority(
+    key: bytes | None, public_keys: tuple[EllipticCurvePublicKey, ...] = ()
+) -> TokenAuthority:
     return TokenAuthority(
-        key, issuer=SERVICE_ISSUER, audience=SERVICE_AUDIENCE, max_ttl_s=SERVICE_TOKEN_MAX_TTL_S
+        key,
+        public_keys=public_keys,
+        issuer=SERVICE_ISSUER,
+        audience=SERVICE_AUDIENCE,
+        max_ttl_s=SERVICE_TOKEN_MAX_TTL_S,
     )
 
 
 def create_agent_app(
     services: Services,
     *,
-    service_key: bytes,
+    service_key: bytes | None,
     store: CheckpointStore,
     default_environment: str = "sandbox",
 ) -> Starlette:
-    authority = service_authority(service_key)
+    authority = service_authority(
+        service_key, load_public_keys(services.settings.platform_public_key)
+    )
     catalog = CatalogApi(services, default_environment)
     runs = RunService(
         Orchestrator(

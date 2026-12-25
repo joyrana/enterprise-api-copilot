@@ -57,6 +57,9 @@ management:
         add-additional-paths: true # /livez and /readyz on the main port
 
 copilot:
+  # EC P-256 private key (PKCS #8 PEM, or its base64 on one line). Signs service tokens and
+  # approvals; the agent gets the public key. Required outside the local profile.
+  signing-key: ${COPILOT_SIGNING_KEY:}
   default-environment: ${COPILOT_DEFAULT_ENVIRONMENT:sandbox}
   environments: ${COPILOT_ENVIRONMENTS:sandbox}
   auth:

@@ -3,7 +3,8 @@
 # Stage 1: Build
 # ─────────────────────────────────────────────────────────────────────────────
 # The repository has no Maven wrapper; build with the official Maven image instead.
-FROM maven:3.9-eclipse-temurin-21 AS builder
+# The jar is the same for every platform, so build it on the machine at hand.
+FROM --platform=$BUILDPLATFORM maven:3.9-eclipse-temurin-21 AS builder
 
 WORKDIR /workspace
 

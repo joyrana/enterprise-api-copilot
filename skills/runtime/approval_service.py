@@ -7,7 +7,7 @@ the policy decision point and issues an action-bound token.
 
 from __future__ import annotations
 
-from skills.runtime.approvals import ApprovalSigner
+from skills.runtime.approvals import ApprovalVerifier
 from skills.runtime.contracts import Principal
 from skills.runtime.errors import SkillError, SkillErrorCode
 from skills.runtime.policy import APPROVAL_GRANT, PolicyDecisionPort
@@ -15,7 +15,7 @@ from skills.runtime.policy import APPROVAL_GRANT, PolicyDecisionPort
 
 class ApprovalService:
     def __init__(
-        self, signer: ApprovalSigner, policy: PolicyDecisionPort, *, max_ttl_s: float = 900.0
+        self, signer: ApprovalVerifier, policy: PolicyDecisionPort, *, max_ttl_s: float = 900.0
     ) -> None:
         self._signer = signer
         self._policy = policy

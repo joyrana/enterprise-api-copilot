@@ -18,6 +18,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param approval approval token settings
  * @param defaultEnvironment environment used when a request does not name one
  * @param environments environments offered to users (the agent enforces its own allowlist)
+ * @param signingKey private key for service tokens and approvals; required outside local mode
  */
 @ConfigurationProperties(prefix = "copilot")
 public record CopilotProperties(
@@ -25,7 +26,17 @@ public record CopilotProperties(
     @DefaultValue Agent agent,
     @DefaultValue Approval approval,
     @DefaultValue("sandbox") String defaultEnvironment,
-    @DefaultValue("sandbox") List<String> environments) {
+    @DefaultValue("sandbox") List<String> environments,
+    String signingKey) {
+
+  /**
+   * Whether service tokens and approvals are signed with the private key (always in production).
+   *
+   * @return true when a signing key is configured
+   */
+  public boolean usesSigningKey() {
+    return signingKey != null && !signingKey.isBlank();
+  }
 
   /**
    * Caller authentication.
@@ -84,7 +95,7 @@ public record CopilotProperties(
    * Agent service connection.
    *
    * @param baseUrl root URL of the agent service
-   * @param serviceKey HS256 secret shared with the agent service for service tokens
+   * @param serviceKey local mode: HS256 secret shared with the agent service
    * @param serviceTokenTtlSeconds lifetime of a service token (the agent accepts at most 300)
    * @param timeoutSeconds per-request timeout
    */
@@ -97,7 +108,7 @@ public record CopilotProperties(
   /**
    * Approval tokens.
    *
-   * @param key HMAC key shared with the agent's skill runtime (at least 32 bytes)
+   * @param key local mode: HMAC key shared with the agent's skill runtime (at least 32 bytes)
    * @param ttlSeconds lifetime of an approval token
    */
   public record Approval(String key, @DefaultValue("600") int ttlSeconds) {}

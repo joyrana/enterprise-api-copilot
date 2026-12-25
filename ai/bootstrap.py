@@ -3,9 +3,11 @@
 Configuration is read from environment variables (see ``.env.example``):
 
 ``COPILOT_RUNTIME_MODE``     ``local`` | ``test`` | ``production`` (default ``local``)
-``COPILOT_APPROVAL_KEY``     ≥32-byte secret; required unless mode is local/test, where a
-                             random per-process key is generated (approvals then do not
-                             survive restarts)
+``COPILOT_PLATFORM_PUBLIC_KEY`` the platform's public key(s): it signs service tokens and
+                             approvals, the agent can only check them. Required outside
+                             local/test (ADR-0015)
+``COPILOT_APPROVAL_KEY``     local/test only: ≥32-byte secret shared with the platform; a random
+                             per-process key by default (approvals then do not survive restarts)
 ``COPILOT_ENVIRONMENTS``     comma list of enabled environments (default ``sandbox``)
 ``COPILOT_WRITE_ENVIRONMENTS`` comma list accepting writes (default ``sandbox``)
 ``COPILOT_GATEWAY_<ENV>_BASE_URL`` / ``_TOKEN_URL`` / ``_CLIENT_ID`` / ``_CLIENT_SECRET``
@@ -75,10 +77,11 @@ from skills.api.gateway import ApiGateway, GatewayEnvironment
 from skills.api.skills import build_api_skills
 from skills.docs.search import build_docs_skill
 from skills.jwt.inspect import build_jwt_skill
-from skills.runtime.approvals import ApprovalSigner, InMemoryApprovalStore
+from skills.runtime.approvals import ApprovalSigner, ApprovalVerifier, InMemoryApprovalStore
 from skills.runtime.audit import AuditSink, InMemoryAuditSink, LoggingAuditSink
 from skills.runtime.http_safety import OutboundPolicy, Resolver, SafeHttpClient, system_resolver
 from skills.runtime.idempotency import InMemoryIdempotencyStore
+from skills.runtime.keys import load_public_keys
 from skills.runtime.policy import (
     EnvironmentPolicy,
     FilePolicyEngine,
@@ -95,6 +98,7 @@ SANDBOX_DIR = REPO_ROOT / "sandbox"
 class Settings(BaseModel):
     runtime_mode: str = "local"
     approval_key: SecretStr | None = None
+    platform_public_key: str = ""
     environments: frozenset[str] = frozenset({"sandbox"})
     write_environments: frozenset[str] = frozenset({"sandbox"})
     gateways: dict[str, GatewayEnvironment] = Field(default_factory=dict)
@@ -171,6 +175,7 @@ class Settings(BaseModel):
             tenant_docs_dir=Path(docs_dir) / "tenants" if docs_dir else None,
             api_paths=_api_paths(env.get("COPILOT_API_PATHS", ""), {"*": ["/"]} if bundled else {}),
             approval_key=SecretStr(key) if key else None,
+            platform_public_key=env.get("COPILOT_PLATFORM_PUBLIC_KEY", ""),
             environments=environments,
             write_environments=split("COPILOT_WRITE_ENVIRONMENTS", "sandbox"),
             gateways=gateways,
@@ -237,7 +242,7 @@ class Services:
     knowledge: KnowledgeIndex
     ingestor: Ingestor
     gateway: ApiGateway
-    approval_signer: ApprovalSigner
+    approval_signer: ApprovalVerifier
     audit: AuditSink
     telemetry: Telemetry
     policy: PolicyDecisionPort
@@ -270,12 +275,18 @@ def _outbound_policy(settings: Settings) -> OutboundPolicy:
     )
 
 
-def _signing_key(settings: Settings) -> bytes:
-    if settings.approval_key is not None:
-        return settings.approval_key.get_secret_value().encode()
+def _approvals(settings: Settings) -> ApprovalVerifier:
+    public_keys = load_public_keys(settings.platform_public_key)
     if settings.runtime_mode in {"local", "test"}:
-        return secrets.token_bytes(32)
-    raise RuntimeError("COPILOT_APPROVAL_KEY is required outside local/test mode")
+        shared = settings.approval_key
+        key = shared.get_secret_value().encode() if shared else secrets.token_bytes(32)
+        return ApprovalSigner(key, public_keys=public_keys)
+    if not public_keys:
+        raise RuntimeError(
+            "COPILOT_PLATFORM_PUBLIC_KEY is required outside local/test mode: a key the agent "
+            "shares with the platform would let the agent approve its own actions (ADR-0015)"
+        )
+    return ApprovalVerifier(public_keys)
 
 
 def _limited(settings: Settings, limits: UsageLimits) -> ModelProvider | None:
@@ -360,7 +371,7 @@ def build_services(
     registry.register(build_docs_skill(knowledge))
 
     IntentResolver(registry).validate()  # every actionable intent must have skills
-    signer = ApprovalSigner(_signing_key(settings))
+    signer = _approvals(settings)
     audit_sink = audit or (
         InMemoryAuditSink()
         if settings.runtime_mode == "test"

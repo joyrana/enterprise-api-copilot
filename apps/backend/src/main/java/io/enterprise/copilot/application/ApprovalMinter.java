@@ -26,10 +26,16 @@ import tools.jackson.databind.node.ObjectNode;
 @Service
 public class ApprovalMinter {
 
-  private static final String VERSION = "v1";
+  /** Signed with the platform's private key. */
+  private static final String VERSION = "v2";
+
+  /** Local mode: HMAC with a key the agent shares. */
+  private static final String LOCAL_VERSION = "v1";
+
   private static final int MIN_KEY_BYTES = 32;
 
   private final byte[] key;
+  private final SigningKey signingKey;
   private final int ttlSeconds;
   private final ObjectMapper mapper;
   private final SecureRandom random = new SecureRandom();
@@ -41,14 +47,20 @@ public class ApprovalMinter {
    * @param mapper the JSON mapper
    */
   public ApprovalMinter(CopilotProperties properties, ObjectMapper mapper) {
+    this.ttlSeconds = properties.approval().ttlSeconds();
+    this.mapper = mapper;
+    if (properties.usesSigningKey()) {
+      this.signingKey = SigningKey.parse(properties.signingKey());
+      this.key = null;
+      return;
+    }
+    this.signingKey = null;
     String configured = properties.approval().key();
     if (configured == null || configured.getBytes(StandardCharsets.UTF_8).length < MIN_KEY_BYTES) {
       throw new IllegalStateException(
           "copilot.approval.key must be set to at least " + MIN_KEY_BYTES + " bytes");
     }
     this.key = configured.getBytes(StandardCharsets.UTF_8);
-    this.ttlSeconds = properties.approval().ttlSeconds();
-    this.mapper = mapper;
   }
 
   /**
@@ -78,14 +90,18 @@ public class ApprovalMinter {
         Base64.getUrlEncoder()
             .withoutPadding()
             .encodeToString(grant.toString().getBytes(StandardCharsets.UTF_8));
-    return VERSION + "." + body + "." + sign(body);
+    if (signingKey != null) {
+      String signed = VERSION + "." + body;
+      return signed + "." + signingKey.sign(signed);
+    }
+    return LOCAL_VERSION + "." + body + "." + sign(body);
   }
 
   String sign(String body) {
     try {
       Mac mac = Mac.getInstance("HmacSHA256");
       mac.init(new SecretKeySpec(key, "HmacSHA256"));
-      byte[] signature = mac.doFinal((VERSION + "." + body).getBytes(StandardCharsets.UTF_8));
+      byte[] signature = mac.doFinal((LOCAL_VERSION + "." + body).getBytes(StandardCharsets.UTF_8));
       return Base64.getUrlEncoder().withoutPadding().encodeToString(signature);
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException("HMAC-SHA256 is unavailable", e);

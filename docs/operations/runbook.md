@@ -131,22 +131,25 @@ action writes and the environment is not in `COPILOT_WRITE_ENVIRONMENTS`. Enabli
 production writes is a change-managed decision, not an incident fix.
 
 **`401 invalid or expired token` between platform and agent.** Service tokens live ≤5
-minutes and need matching `COPILOT_SERVICE_TOKEN_KEY` on both sides; check clock skew
-(>30 s is rejected).
+minutes. The agent's `COPILOT_PLATFORM_PUBLIC_KEY` must belong to the platform's
+`COPILOT_SIGNING_KEY`; check clock skew too (>30 s is rejected).
 
 **Platform ↔ agent (Spring).** `502 AGENT_UNAVAILABLE` from the platform: the agent service is
-down or `COPILOT_AGENT_URL` is wrong. `401` on every agent call: `COPILOT_SERVICE_TOKEN_KEY`
-differs between the two. `APPROVAL_INVALID` right after an approve: `COPILOT_APPROVAL_KEY`
-differs between the platform (signs) and the agent's runtime (verifies).
+down or `COPILOT_AGENT_URL` is wrong. `401` on every agent call, or `APPROVAL_INVALID` right
+after an approve: the two keys are not a pair.
 
 ## Routine tasks
 
-**Rotate the approval signing key** (`COPILOT_APPROVAL_KEY`): deploy the new key; pending
-approval tokens signed with the old key become invalid, so approvers re-approve from the
-queue. No executed action is affected.
+**Rotate the platform's signing key** without downtime:
 
-**Rotate service-token keys** (`COPILOT_SERVICE_TOKEN_KEY`): update platform and agent
-together; in-flight tokens expire within 5 minutes.
+1. Make a new pair (`docs/operations/deployment.md`, step 1).
+2. Give the agent both public keys (two PEM blocks in `signing-public-key`) and restart it.
+3. Give the platform the new private key and restart it.
+4. After ten minutes, when no approval signed with the old key can still be valid, remove the
+   old public key and restart the agent.
+
+If the private key leaked, do steps 2 to 4 at once with the new public key only. Approvals and
+requests under way then fail and are repeated; no executed action is affected.
 
 **Back up state:** PostgreSQL: your usual base backups with point-in-time recovery; the agent's
 tables are in the `copilot_agent` schema. SQLite: `sqlite3 "$COPILOT_STATE_DB" ".backup state-$(date +%F).db"` (safe

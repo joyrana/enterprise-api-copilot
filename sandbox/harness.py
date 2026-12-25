@@ -83,6 +83,7 @@ def build_harness(
     fault: tuple[str, int] | None = None,
     embedder: Embedder | None = None,
     approval_key: str | None = None,
+    platform_public_key: str = "",
 ) -> Harness:
     sandbox = SandboxConfig.default()
     app = create_app(sandbox)
@@ -90,6 +91,7 @@ def build_harness(
     settings = Settings(
         runtime_mode="test",
         approval_key=SecretStr(approval_key) if approval_key else None,
+        platform_public_key=platform_public_key,
         environments=environments,
         write_environments=frozenset({"sandbox"}),
         gateways={

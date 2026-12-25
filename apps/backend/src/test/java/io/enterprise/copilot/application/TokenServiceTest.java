@@ -34,7 +34,8 @@ class TokenServiceTest {
         new CopilotProperties.Agent("http://x", serviceKey, 120, 10),
         new CopilotProperties.Approval("a".repeat(32), 600),
         "sandbox",
-        java.util.List.of("sandbox"));
+        java.util.List.of("sandbox"),
+        null);
   }
 
   private static Jwt decode(String token, String key) {

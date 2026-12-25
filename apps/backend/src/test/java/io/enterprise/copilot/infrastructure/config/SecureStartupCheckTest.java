@@ -19,6 +19,10 @@ class SecureStartupCheckTest {
       new CopilotProperties.Oidc("web", "cli", "openid", "tenant_id", "roles", "");
 
   private static CopilotProperties props(boolean devToken, String issuer) {
+    return props(devToken, issuer, "configured");
+  }
+
+  private static CopilotProperties props(boolean devToken, String issuer, String signingKey) {
     return new CopilotProperties(
         new CopilotProperties.Auth(
             "k".repeat(32),
@@ -32,7 +36,8 @@ class SecureStartupCheckTest {
         new CopilotProperties.Agent("http://x", "s".repeat(32), 120, 10),
         new CopilotProperties.Approval("a".repeat(32), 600),
         "sandbox",
-        java.util.List.of("sandbox"));
+        java.util.List.of("sandbox"),
+        signingKey);
   }
 
   private static MockEnvironment profile(String... names) {
@@ -50,6 +55,15 @@ class SecureStartupCheckTest {
         .hasMessageContaining("oidc-issuer-uri");
     assertThatThrownBy(() -> new SecureStartupCheck(profile("production"), props(true, null)))
         .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void aKeySharedWithTheAgentIsNotEnoughInProduction() {
+    CopilotProperties shared = props(false, "https://idp.example.com", "");
+    assertThatThrownBy(() -> new SecureStartupCheck(profile("prod"), shared))
+        .hasMessageContaining("COPILOT_SIGNING_KEY");
+    assertThatCode(() -> new SecureStartupCheck(profile("local"), shared))
+        .doesNotThrowAnyException();
   }
 
   @Test

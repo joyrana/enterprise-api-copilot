@@ -32,7 +32,8 @@ class ApprovalMinterTest {
             new CopilotProperties.Agent("http://x", "k", 120, 10),
             new CopilotProperties.Approval(key, 600),
             "sandbox",
-            java.util.List.of("sandbox")),
+            java.util.List.of("sandbox"),
+            null),
         MAPPER);
   }
 

@@ -33,6 +33,11 @@ public class SecureStartupCheck {
       throw new IllegalStateException(
           "copilot.auth.dev-token-enabled is only allowed in the local profile");
     }
+    if (!properties.usesSigningKey()) {
+      throw new IllegalStateException(
+          "copilot.signing-key (COPILOT_SIGNING_KEY) is required outside the local profile: a key"
+              + " shared with the agent would let the agent approve its own actions");
+    }
     if (!properties.auth().usesOidc()) {
       throw new IllegalStateException(
           "copilot.auth.oidc-issuer-uri (COPILOT_OIDC_ISSUER_URI) is required outside the local"

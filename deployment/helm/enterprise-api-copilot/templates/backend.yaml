@@ -46,8 +46,7 @@ spec:
             - { name: POSTGRES_USER, value: {{ .Values.database.user | quote }} }
             - { name: POSTGRES_SSLMODE, value: {{ .Values.database.sslmode | quote }} }
             {{- include "copilot.secretEnv" (dict "root" . "name" "POSTGRES_PASSWORD" "key" "postgres-password") | nindent 12 }}
-            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_SERVICE_TOKEN_KEY" "key" "service-token-key") | nindent 12 }}
-            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_APPROVAL_KEY" "key" "approval-key") | nindent 12 }}
+            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_SIGNING_KEY" "key" "signing-key") | nindent 12 }}
             - { name: COPILOT_AGENT_URL, value: "http://{{ include "copilot.name" . }}-agent:8001" }
             - { name: COPILOT_ENVIRONMENTS, value: {{ join "," .Values.environments | quote }} }
             - { name: COPILOT_DEFAULT_ENVIRONMENT, value: {{ .Values.defaultEnvironment | quote }} }

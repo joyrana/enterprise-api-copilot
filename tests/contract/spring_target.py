@@ -27,15 +27,16 @@ from typing import Any
 
 import httpx
 import uvicorn
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from ai.agent.orchestrator import InMemoryCheckpointStore
 from ai.api.agent_app import create_agent_app
-from tests.support import Harness, build_harness
+from tests.support import Harness, build_harness, private_text, public_text
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICE_KEY = b"s" * 40
 PLATFORM_KEY = b"p" * 32  # the key the contract tests forge/sign tokens with
-APPROVAL_KEY = "contract-test-approval-key-" + "x" * 16  # shared by the agent runtime and Spring
+# Spring signs service tokens and approvals; the agent holds only the public key (ADR-0015).
+SIGNING_KEY = ec.generate_private_key(ec.SECP256R1())
 PG_DIRS = ("/opt/homebrew/opt/postgresql@18/bin", "/opt/homebrew/opt/postgresql@17/bin")
 
 
@@ -146,9 +147,9 @@ def spring_stack(
 ) -> Iterator[tuple[httpx.Client, Harness]]:
     jar = spring_jar()
     assert jar is not None
-    harness = build_harness(approval_key=APPROVAL_KEY)
+    harness = build_harness(platform_public_key=public_text(SIGNING_KEY))
     agent_app = agent_app or create_agent_app(
-        harness.services, service_key=SERVICE_KEY, store=InMemoryCheckpointStore()
+        harness.services, service_key=None, store=InMemoryCheckpointStore()
     )
     agent_port, platform_port, management_port = (_free_port() for _ in range(3))
     server = uvicorn.Server(
@@ -166,8 +167,7 @@ def spring_stack(
                 "BACKEND_PORT": str(platform_port),
                 "MANAGEMENT_PORT": str(management_port),
                 "COPILOT_PLATFORM_TOKEN_KEY": PLATFORM_KEY.decode(),
-                "COPILOT_SERVICE_TOKEN_KEY": SERVICE_KEY.decode(),
-                "COPILOT_APPROVAL_KEY": APPROVAL_KEY,
+                "COPILOT_SIGNING_KEY": private_text(SIGNING_KEY),
                 "COPILOT_AGENT_URL": f"http://127.0.0.1:{agent_port}",
                 "COPILOT_DEV_TOKEN_ENABLED": "true",
                 "SPRING_DATASOURCE_URL": url,
