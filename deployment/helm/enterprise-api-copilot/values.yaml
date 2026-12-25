@@ -49,14 +49,18 @@ agent:
   policy: ""
   allowSelfApproval: false
   llm:
-    provider: none # none | mlx | anthropic
+    provider: none # none | openai (vLLM, LiteLLM, any compatible server) | anthropic | mlx
+    # Its API key: add COPILOT_LLM_API_KEY to a Secret in envFromSecrets below.
     baseUrl: ""
     model: ""
-    concurrency: 1
+    concurrency: 8 # calls in flight per replica
+  limits: # shared by all replicas
+    runsPerMinute: 30 # per user; 0 = no limit
+    tokensPerDay: {} # per tenant, for example { acme: 2000000, "*": 500000 }
   # Plain environment variables, for example COPILOT_GATEWAY_STAGING_BASE_URL.
   env: {}
   # Secrets loaded as environment variables, for example gateway client secrets
-  # (COPILOT_GATEWAY_STAGING_CLIENT_SECRET) or ANTHROPIC_API_KEY.
+  # (COPILOT_GATEWAY_STAGING_CLIENT_SECRET) or COPILOT_LLM_API_KEY.
   envFromSecrets: []
   resources:
     requests: { cpu: 250m, memory: 384Mi }

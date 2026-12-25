@@ -40,6 +40,7 @@ from ai.agent.conversations import (
 )
 from ai.agent.orchestrator import CheckpointStore, Orchestrator
 from ai.models.limiter import ModelBusyError
+from ai.storage.limits import UsageLimits
 from ai.storage.sql_store import SqlRuntimeStore
 from skills.runtime.approval_service import ApprovalService
 from skills.runtime.contracts import Principal
@@ -142,7 +143,9 @@ class RunService:
         approvals: ApprovalService | None = None,
         conversations: ConversationStore | None = None,
         policy: PolicyDecisionPort | None = None,
+        limits: UsageLimits | None = None,
     ) -> None:
+        self.limits = limits
         self.orchestrator = orchestrator
         self.store = store
         self.approvals = approvals
@@ -280,6 +283,8 @@ class RunService:
         if self._draining:
             raise ShuttingDownError("the service is restarting; try again in a moment")
         self.orchestrator.check_admission()
+        if self.limits is not None:
+            self.limits.admit_run(principal)
         state = self.orchestrator.new_state(
             query,
             principal=principal,
@@ -429,6 +434,8 @@ class RunService:
                 raise RunForbiddenError("only the user who started this run can answer it")
             if not self.orchestrator.awaiting_clarification(state):
                 raise RunConflictError("run is not waiting for a clarification")
+            if self.limits is not None:
+                self.limits.check_tokens(principal)
             resumed = await self.orchestrator.clarify(run_id, message)
             self.store.save(resumed)
             return resumed

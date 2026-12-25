@@ -35,7 +35,7 @@ from ai.knowledge.openapi import (
     load_spec,
     review_spec,
 )
-from ai.storage.sql_store import SpecRecord, SqlRuntimeStore
+from ai.storage.sql_store import SpecRecord
 from skills.runtime.audit import AuditEvent
 from skills.runtime.contracts import Principal
 from skills.runtime.policy import APIS_MANAGE, CATALOG_READ
@@ -62,7 +62,7 @@ class SpecRegistry:
     def __init__(self, services: Services) -> None:
         self._services = services
         self._catalog = services.catalog
-        self._store = services.state or SqlRuntimeStore.open(":memory:")
+        self._store = services.state or services.database
         self._loaded: dict[tuple[str, str], tuple[int, ApiSpec]] = {}
         self._changes = -1
         self._mutex = threading.Lock()

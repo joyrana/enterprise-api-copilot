@@ -155,6 +155,14 @@ STATEMENTS: dict[str, str] = {
         "operations, content_hash, document, active, created_by, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)"
     ),
+    "add_usage": (
+        "INSERT INTO runtime_usage (tenant_id, kind, period, amount, updated_at) "
+        "VALUES (?, ?, ?, ?, ?) ON CONFLICT (tenant_id, kind, period) DO UPDATE SET "
+        "amount = runtime_usage.amount + excluded.amount, updated_at = excluded.updated_at "
+        "RETURNING amount"
+    ),
+    "usage": "SELECT amount FROM runtime_usage WHERE tenant_id = ? AND kind = ? AND period = ?",
+    "purge_usage": "DELETE FROM runtime_usage WHERE updated_at < ?",
     "purge_approvals": "DELETE FROM runtime_used_approvals WHERE expires_at < ?",
     "consume_approval": (
         "INSERT INTO runtime_used_approvals (approval_id, expires_at, used_at) VALUES (?, ?, ?) "
@@ -228,6 +236,7 @@ PURGES = (
     "purge_conversations",
     "purge_idempotency",
     "purge_writes",
+    "purge_usage",
 )
 
 
@@ -514,6 +523,20 @@ class SqlRuntimeStore:
         else:
             rows = self._query(STATEMENTS["list_audit_run"], (tenant_id, run_id, before, limit))
         return [AuditEvent.model_validate_json(r[0]) for r in rows]
+
+    # ── usage counters ───────────────────────────────────────────────────────
+    def add_usage(self, tenant_id: str, kind: str, period: int, amount: int) -> int:
+        """Add to a counter that all processes share; returns its new value."""
+        with self._tx() as cur:
+            cur.execute(
+                self._dialect.q(STATEMENTS["add_usage"]),
+                (tenant_id, kind, period, amount, self._clock()),
+            )
+            return int(cur.fetchone()[0])
+
+    def usage(self, tenant_id: str, kind: str, period: int) -> int:
+        rows = self._query(STATEMENTS["usage"], (tenant_id, kind, period))
+        return int(rows[0][0]) if rows else 0
 
     # ── API descriptions ─────────────────────────────────────────────────────
     def spec_changes(self) -> int:

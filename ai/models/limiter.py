@@ -16,8 +16,10 @@ up inside the server and time out. ``LimitedProvider`` wraps any provider:
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections import OrderedDict, deque
+from collections.abc import Callable
 
 from ai.models.base import (
     ModelProvider,
@@ -27,6 +29,9 @@ from ai.models.base import (
     model_reachable,
 )
 from ai.models.observe import current_tenant, record_queue_wait
+
+_log = logging.getLogger("copilot.models")
+PING_CACHE_S = 30.0
 
 
 class ModelBusyError(ModelUnavailableError):
@@ -114,17 +119,35 @@ class FairLimiter:
 class LimitedProvider:
     """A ``ModelProvider`` that takes a slot from the limiter around each call."""
 
-    def __init__(self, inner: ModelProvider, limiter: FairLimiter) -> None:
-        self.inner, self.limiter = inner, limiter
+    def __init__(
+        self,
+        inner: ModelProvider,
+        limiter: FairLimiter,
+        on_tokens: Callable[[str, int], None] | None = None,
+    ) -> None:
+        """``on_tokens`` gets the tenant and the tokens of every answered call."""
+        self.inner, self.limiter, self._on_tokens = inner, limiter, on_tokens
+        self._pinged: tuple[float, bool] | None = None
         self.name, self.model = inner.name, inner.model
 
     async def ping(self) -> bool:
-        return await model_reachable(self.inner)
+        """Cached: readiness probes must not turn into a stream of requests to the provider."""
+        now = time.monotonic()
+        if self._pinged is None or now - self._pinged[0] > PING_CACHE_S:
+            self._pinged = (now, await model_reachable(self.inner))
+        return self._pinged[1]
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         waited = await self.limiter.acquire(current_tenant(), admit=request.task == "intent")
         record_queue_wait(waited)
         try:
-            return await self.inner.generate(request)
+            response = await self.inner.generate(request)
+            if self._on_tokens is not None:
+                used = response.usage.input_tokens + response.usage.output_tokens
+                try:
+                    self._on_tokens(current_tenant(), used)
+                except Exception:  # the answer is paid for; do not lose it over a counter
+                    _log.exception("could not record %d tokens", used)
+            return response
         finally:
             self.limiter.release()

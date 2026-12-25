@@ -25,11 +25,20 @@ Configuration is read from environment variables (see ``.env.example``):
                              (in-memory when unset)
 ``COPILOT_GATEWAY_<ENV>_INSECURE_LOCAL`` ``true`` to allow plain-HTTP/private address for a
                              local sandbox host only
-``COPILOT_LLM_PROVIDER``     ``mlx`` (default) | ``anthropic`` | ``none`` (deterministic only)
+``COPILOT_LLM_PROVIDER``     ``mlx`` (default) | ``openai`` (any compatible server) |
+                             ``anthropic`` | ``none`` (deterministic only)
 ``COPILOT_LLM_MODEL``        model (default ``mlx-community/Qwen3-4B-Instruct-2507-4bit`` for mlx)
 ``COPILOT_LLM_BASE_URL``     provider URL (default ``http://127.0.0.1:8000``, ``mlx_lm.server``)
+``COPILOT_LLM_API_KEY``      for ``openai`` or ``anthropic``; sent over HTTPS only unless
+                             ``COPILOT_LLM_ALLOW_HTTP=true`` (a trusted cluster network)
+``COPILOT_LLM_PRICES``       JSON: model -> [input, output] USD per million tokens, for cost records
+``COPILOT_RUNS_PER_MINUTE``  runs one user may start per minute, across replicas (default 30, 0 =
+                             no limit)
+``COPILOT_TOKENS_PER_DAY``   model tokens a tenant may use per UTC day: a number, or JSON
+                             ``{"acme": 2000000, "*": 500000}`` (default no limit)
 ``COPILOT_LLM_TIMEOUT_S``    per-call timeout in seconds (default 120)
-``COPILOT_LLM_CONCURRENCY``  model calls in flight at once (default 1, right for mlx-lm)
+``COPILOT_LLM_CONCURRENCY``  model calls in flight at once per process (default 1 for
+                             mlx, otherwise 8)
 ``COPILOT_LLM_QUEUE_MAX``    runs allowed to wait for the model before new runs get 429 (default 8)
 
 ``Settings()`` built in code (tests, evaluations) defaults to ``llm_provider="none"`` so
@@ -55,9 +64,10 @@ from ai.knowledge.ingest import Ingestor, read_markdown_tree
 from ai.knowledge.openapi import load_spec
 from ai.knowledge.retrieval import Embedder, HashingEmbedder, KnowledgeIndex, LSAEmbedder
 from ai.knowledge.text import tokenize, tokenize_stemmed
-from ai.models.base import ModelProvider
-from ai.models.factory import build_provider
+from ai.models.base import ModelProvider, PriceTable
+from ai.models.factory import DEFAULT_CONCURRENCY, build_provider
 from ai.models.limiter import FairLimiter, LimitedProvider
+from ai.storage.limits import UsageLimits
 from ai.storage.sql_store import SqlAuditSink, SqlRuntimeStore
 from ai.telemetry import SpanRecorder, Telemetry
 from skills.api.catalog import ApiCatalog
@@ -108,7 +118,12 @@ class Settings(BaseModel):
     state_db: str | None = Field(default=None, repr=False)
     max_response_bytes: int = 1_000_000
     http_timeout_s: float = 10.0
-    llm_provider: str = "none"  # mlx | anthropic | none
+    llm_provider: str = "none"  # mlx | openai | anthropic | none
+    llm_api_key: SecretStr | None = None
+    llm_allow_http: bool = False
+    llm_prices: dict[str, tuple[float, float]] = Field(default_factory=dict)
+    runs_per_minute: int = Field(default=0, ge=0)
+    tokens_per_day: dict[str, int] = Field(default_factory=dict)
     llm_model: str | None = None
     llm_base_url: str | None = None
     llm_timeout_s: float = 120.0
@@ -142,6 +157,7 @@ class Settings(BaseModel):
                 insecure.add(name)
         key = env.get("COPILOT_APPROVAL_KEY")
         mode = env.get("COPILOT_RUNTIME_MODE", "local")
+        provider = env.get("COPILOT_LLM_PROVIDER", "").strip().lower() or "mlx"
         bundled = mode in {"local", "test"}
         specs_dir = env.get("COPILOT_SPECS_DIR") or (str(SANDBOX_DIR / "specs") if bundled else "")
         docs_dir = env.get("COPILOT_DOCS_DIR") or (str(SANDBOX_DIR / "docs") if bundled else "")
@@ -164,11 +180,20 @@ class Settings(BaseModel):
             else None,
             allow_self_approval=env.get("COPILOT_ALLOW_SELF_APPROVAL", "").lower() == "true",
             state_db=env.get("COPILOT_STATE_DB") or None,
-            llm_provider=env.get("COPILOT_LLM_PROVIDER", "").strip().lower() or "mlx",
+            llm_provider=provider,
+            llm_api_key=SecretStr(env["COPILOT_LLM_API_KEY"])
+            if env.get("COPILOT_LLM_API_KEY")
+            else None,
+            llm_allow_http=env.get("COPILOT_LLM_ALLOW_HTTP", "").lower() == "true",
+            llm_prices=json.loads(env.get("COPILOT_LLM_PRICES") or "{}"),
+            runs_per_minute=int(env.get("COPILOT_RUNS_PER_MINUTE") or 30),
+            tokens_per_day=_token_limits(env.get("COPILOT_TOKENS_PER_DAY", "")),
             llm_model=env.get("COPILOT_LLM_MODEL") or None,
             llm_base_url=env.get("COPILOT_LLM_BASE_URL") or None,
             llm_timeout_s=float(env.get("COPILOT_LLM_TIMEOUT_S") or 120),
-            llm_concurrency=int(env.get("COPILOT_LLM_CONCURRENCY") or 1),
+            llm_concurrency=int(
+                env.get("COPILOT_LLM_CONCURRENCY") or DEFAULT_CONCURRENCY.get(provider, 8)
+            ),
             llm_queue_max=int(env.get("COPILOT_LLM_QUEUE_MAX") or 8),
         )
 
@@ -193,6 +218,16 @@ def _api_paths(raw: str, default: dict[str, list[str]]) -> dict[str, list[str]]:
     return {str(k): list(v) for k, v in value.items()}
 
 
+def _token_limits(raw: str) -> dict[str, int]:
+    if not raw.strip():
+        return {}
+    value = json.loads(raw)
+    limits = value if isinstance(value, dict) else {"*": value}
+    if not all(isinstance(v, int) and v >= 0 for v in limits.values()):
+        raise ValueError('COPILOT_TOKENS_PER_DAY must be a number or {"tenant": number}')
+    return limits
+
+
 @dataclass
 class Services:
     settings: Settings
@@ -206,6 +241,9 @@ class Services:
     audit: AuditSink
     telemetry: Telemetry
     policy: PolicyDecisionPort
+    limits: UsageLimits
+    # ``state``, or an in-memory database when durable state is not configured.
+    database: SqlRuntimeStore
     state: SqlRuntimeStore | None = None
     llm: ModelProvider | None = None
 
@@ -240,17 +278,21 @@ def _signing_key(settings: Settings) -> bytes:
     raise RuntimeError("COPILOT_APPROVAL_KEY is required outside local/test mode")
 
 
-def _limited(settings: Settings) -> ModelProvider | None:
+def _limited(settings: Settings, limits: UsageLimits) -> ModelProvider | None:
     """The configured provider behind the concurrency limiter (injected providers are not)."""
     provider = build_provider(
         settings.llm_provider,
         model=settings.llm_model,
         base_url=settings.llm_base_url,
         timeout_s=settings.llm_timeout_s,
+        api_key=settings.llm_api_key.get_secret_value() if settings.llm_api_key else "",
+        allow_http=settings.llm_allow_http,
+        prices=PriceTable(prices=settings.llm_prices),
     )
     if provider is None:
         return None
-    return LimitedProvider(provider, FairLimiter(settings.llm_concurrency, settings.llm_queue_max))
+    limiter = FairLimiter(settings.llm_concurrency, settings.llm_queue_max)
+    return LimitedProvider(provider, limiter, limits.record_tokens)
 
 
 def build_services(
@@ -273,6 +315,12 @@ def build_services(
         )
     telemetry = Telemetry(recorder)
     state = SqlRuntimeStore.open(settings.state_db) if settings.state_db else None
+    database = state or SqlRuntimeStore.open(":memory:")
+    limits = UsageLimits(
+        database,
+        runs_per_minute=settings.runs_per_minute,
+        tokens_per_day=settings.tokens_per_day,
+    )
     http = SafeHttpClient(_outbound_policy(settings), transport=transport, resolver=resolver)
     gateway = ApiGateway(settings.gateways, http)
 
@@ -346,6 +394,8 @@ def build_services(
         audit=audit_sink,
         telemetry=telemetry,
         policy=policy,
+        limits=limits,
+        database=database,
         state=state,
-        llm=llm or _limited(settings),
+        llm=llm or _limited(settings, limits),
     )

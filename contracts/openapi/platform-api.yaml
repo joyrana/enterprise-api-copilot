@@ -240,7 +240,7 @@ paths:
         "401": {$ref: "#/components/responses/Error"}
     post:
       operationId: createRun
-      description: Runs the request. mode=sync (default) returns 201 when the run completes or pauses; mode=async returns 202 with the run in RUNNING state and executes it in the background (follow it with GET /runs/{runId}/events or GET /runs/{runId}). A full model queue yields 429 with Retry-After and creates no run.
+      description: Runs the request. mode=sync (default) returns 201 when the run completes or pauses; mode=async returns 202 with the run in RUNNING state and executes it in the background (follow it with GET /runs/{runId}/events or GET /runs/{runId}). A full model queue (MODEL_BUSY), too many runs in a minute (RATE_LIMITED) or a spent model budget (TOKEN_BUDGET_EXHAUSTED) yield 429 with Retry-After and create no run.
       parameters:
         - {name: mode, in: query, schema: {type: string, enum: [sync, async], default: sync}}
       requestBody:

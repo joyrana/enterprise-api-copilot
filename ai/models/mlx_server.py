@@ -21,17 +21,22 @@ prompt.
 
 from __future__ import annotations
 
-import json
-import re
 import time
 
 import httpx
 
-from ai.models.base import ModelRequest, ModelResponse, ModelUnavailableError, ModelUsage
+from ai.models.base import (
+    ModelRequest,
+    ModelResponse,
+    ModelUnavailableError,
+    PriceTable,
+    with_untrusted_context,
+)
+from ai.models.http import HttpModelClient
+from ai.models.openai_compatible import parse_chat_completion, schema_instructions
 
 DEFAULT_MODEL = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
-_THINK = re.compile(r"<think>.*?(</think>|$)", re.DOTALL)
 
 
 class MLXServerProvider:
@@ -47,16 +52,15 @@ class MLXServerProvider:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.model = model
-        self._base = base_url.rstrip("/")
-        self._timeout = timeout_s
+        self._http = HttpModelClient(
+            "the mlx-lm server", base_url, timeout_s=timeout_s, transport=transport
+        )
         self._thinking = thinking
-        self._transport = transport
         # None = not probed yet. ``response_format`` is only sent when the server honours it.
         self.honours_response_format: bool | None = None
 
     async def ping(self) -> bool:
-        async with httpx.AsyncClient(timeout=2, transport=self._transport) as client:
-            return (await client.get(f"{self._base}/v1/models")).status_code == 200
+        return await self._http.ping()
 
     async def probe_structured_output(self) -> bool:
         """Does the server enforce ``response_format``? (mlx-lm 0.29 does not.)
@@ -84,13 +88,10 @@ class MLXServerProvider:
             },
         }
         try:
-            async with httpx.AsyncClient(
-                timeout=self._timeout, transport=self._transport
-            ) as client:
-                response = await client.post(f"{self._base}/v1/chat/completions", json=body)
-            text = str(response.json()["choices"][0]["message"]["content"])
+            data = await self._http.post("/v1/chat/completions", body)
+            text = str(data["choices"][0]["message"]["content"])
             self.honours_response_format = marker in text
-        except (httpx.HTTPError, ValueError, KeyError, IndexError):
+        except (ModelUnavailableError, KeyError, IndexError, TypeError):
             self.honours_response_format = False  # unknown: do not rely on it
         return self.honours_response_format
 
@@ -99,16 +100,7 @@ class MLXServerProvider:
             await self.probe_structured_output()
         system = request.system
         if request.json_schema is not None:
-            system += (
-                "\n\nReply with a single JSON object and nothing else (no prose, no code "
-                "fences) that conforms to this JSON Schema:\n"
-                + json.dumps(request.json_schema, separators=(",", ":"))
-            )
-        user = request.user
-        if request.untrusted_context:
-            user = (
-                f"<untrusted_context>\n{request.untrusted_context}\n</untrusted_context>\n\n{user}"
-            )
+            system += schema_instructions(request.json_schema)
         body: dict[str, object] = {
             "model": self.model,
             "stream": False,
@@ -116,7 +108,7 @@ class MLXServerProvider:
             "max_tokens": request.max_output_tokens,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": user},
+                {"role": "user", "content": with_untrusted_context(request)},
             ],
             "chat_template_kwargs": {"enable_thinking": self._thinking},
         }
@@ -126,31 +118,7 @@ class MLXServerProvider:
                 "json_schema": {"name": request.task, "schema": request.json_schema},
             }
         started = time.perf_counter()
-        try:
-            async with httpx.AsyncClient(
-                timeout=self._timeout, transport=self._transport
-            ) as client:
-                response = await client.post(f"{self._base}/v1/chat/completions", json=body)
-        except httpx.HTTPError as exc:
-            raise ModelUnavailableError(
-                f"mlx-lm server at {self._base} is unreachable ({type(exc).__name__})"
-            ) from exc
-        if response.status_code != 200:
-            raise ModelUnavailableError(
-                f"mlx-lm server returned HTTP {response.status_code}: {response.text[:200]}"
-            )
-        data = response.json()
-        choices = data.get("choices") or [{}]
-        text = str((choices[0].get("message") or {}).get("content") or "")
-        raw_usage = data.get("usage") or {}
-        usage = ModelUsage(
-            input_tokens=int(raw_usage.get("prompt_tokens", 0)),
-            output_tokens=int(raw_usage.get("completion_tokens", 0)),
-            latency_ms=round((time.perf_counter() - started) * 1000, 2),
-        )
-        return ModelResponse(
-            text=_THINK.sub("", text).strip(),
-            model=str(data.get("model", self.model)),
-            provider=self.name,
-            usage=usage,
+        data = await self._http.post("/v1/chat/completions", body)
+        return parse_chat_completion(
+            data, provider=self.name, model=self.model, started=started, prices=PriceTable()
         )

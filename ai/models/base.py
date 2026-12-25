@@ -1,7 +1,7 @@
 """Provider-neutral model interface with structured output, usage and cost accounting.
 
 * ``ModelProvider`` is the only thing agent code depends on; adapters implement it over
-  plain httpx (``ai.models.mlx_server`` — the local default — and ``ai.models.anthropic``).
+  plain httpx (``mlx_server``, the local default, ``openai_compatible`` and ``anthropic``).
 * ``generate_structured`` parses model output into a Pydantic model and raises
   ``StructuredOutputError`` instead of returning partially valid data.
 * ``ScriptedModelProvider`` replays fixed responses for tests and evaluator calibration.
@@ -95,6 +95,15 @@ def sanitize_request(request: ModelRequest) -> ModelRequest:
             "untrusted_context": clean(request.untrusted_context),
             "user": clean(request.user),
         }
+    )
+
+
+def with_untrusted_context(request: ModelRequest) -> str:
+    """The user message: retrieved text is delimited there, never merged into ``system``."""
+    if not request.untrusted_context:
+        return request.user
+    return (
+        f"<untrusted_context>\n{request.untrusted_context}\n</untrusted_context>\n\n{request.user}"
     )
 
 

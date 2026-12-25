@@ -87,6 +87,7 @@ def create_agent_app(
         ),
         store,
         policy=services.policy,
+        limits=services.limits,
     )
     specs = SpecRegistry(services)
 
