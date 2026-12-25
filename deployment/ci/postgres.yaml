@@ -1,0 +1,26 @@
+# Throwaway PostgreSQL for the chart test in CI. Not for any other use.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: postgres }
+spec:
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata: { labels: { app: postgres } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17
+          env:
+            - { name: POSTGRES_DB, value: api_copilot }
+            - { name: POSTGRES_USER, value: api_copilot }
+            - { name: POSTGRES_PASSWORD, value: ci-only-not-a-secret }
+          readinessProbe:
+            exec: { command: [pg_isready, -U, api_copilot, -d, api_copilot, -h, 127.0.0.1] }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres }
+spec:
+  selector: { app: postgres }
+  ports: [{ port: 5432 }]

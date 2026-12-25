@@ -31,8 +31,11 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
-    os.environ.setdefault("COPILOT_STATE_DB", ".copilot/state.db")
     settings = Settings.from_env()
+    if settings.state_db is None:
+        if settings.runtime_mode not in {"local", "test"}:
+            raise SystemExit("COPILOT_STATE_DB is required outside local/test mode")
+        settings.state_db = ".copilot/state.db"
     services = build_services(settings)
     if args.service == "platform":
         app = create_platform_app(services, PlatformConfig.from_env())

@@ -3,10 +3,10 @@
 # DEVELOPMENT ONLY. Credentials fall back to obviously dev-only values when the matching
 # variable is unset; ports bind to 127.0.0.1. Override every secret via .env elsewhere.
 #
-# Usage:
-#   docker compose -f docker/docker-compose.yml up -d
-#   docker compose -f docker/docker-compose.yml logs -f backend
-#   docker compose -f docker/docker-compose.yml down -v
+# Usage (./setup.sh creates .env with the required secrets):
+#   docker compose --env-file .env -f docker/docker-compose.yml up -d
+#   docker compose --env-file .env -f docker/docker-compose.yml logs -f backend
+#   docker compose --env-file .env -f docker/docker-compose.yml down -v
 
 name: enterprise-api-copilot
 
@@ -31,6 +31,55 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # ─── Sandbox gateway (synthetic APIs) ────────────────────────────────────
+
+  sandbox:
+    image: api-copilot/agent:local
+    build: &agent-build
+      context: ..
+      dockerfile: docker/Dockerfile.agent
+    command: [python, -m, sandbox, --host, 0.0.0.0, --port, "8090"]
+    environment:
+      SANDBOX_CLIENT_SECRET: ${SANDBOX_CLIENT_SECRET:?run ./setup.sh or set it in .env}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/healthz', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  # ─── Agent service ───────────────────────────────────────────────────────
+
+  agent-service:
+    image: api-copilot/agent:local
+    build: *agent-build
+    environment: &agent-env
+      COPILOT_RUNTIME_MODE: production
+      COPILOT_POLICY_FILE: deployment/policy/default.yaml
+      COPILOT_STATE_DB: postgresql://${POSTGRES_USER:-api_copilot}:${POSTGRES_PASSWORD:-dev-only-postgres-password}@postgres:5432/${POSTGRES_DB:-api_copilot}
+      COPILOT_SERVICE_TOKEN_KEY: ${COPILOT_SERVICE_TOKEN_KEY:?run ./setup.sh or set it in .env}
+      COPILOT_APPROVAL_KEY: ${COPILOT_APPROVAL_KEY:?run ./setup.sh or set it in .env}
+      COPILOT_GATEWAY_SANDBOX_BASE_URL: http://sandbox:8090
+      COPILOT_GATEWAY_SANDBOX_TOKEN_URL: http://sandbox:8090/oauth/token
+      COPILOT_GATEWAY_SANDBOX_CLIENT_ID: acme-sandbox-app
+      COPILOT_GATEWAY_SANDBOX_CLIENT_SECRET: ${SANDBOX_CLIENT_SECRET:?run ./setup.sh or set it in .env}
+      COPILOT_GATEWAY_SANDBOX_KIND: sandbox
+      COPILOT_GATEWAY_SANDBOX_INSECURE_LOCAL: "true"
+      # none: rules only, no model needed. For mlx-lm on the host: mlx with
+      # COPILOT_LLM_BASE_URL=http://host.docker.internal:8000
+      COPILOT_LLM_PROVIDER: ${COMPOSE_LLM_PROVIDER:-none}
+      COPILOT_LLM_BASE_URL: ${COMPOSE_LLM_BASE_URL:-http://host.docker.internal:8000}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    stop_grace_period: 40s # running runs get time to finish
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sandbox:
+        condition: service_healthy
+    restart: unless-stopped
+
   # ─── Backend ─────────────────────────────────────────────────────────────
 
   backend:
@@ -40,9 +89,9 @@ services:
     container_name: copilot-backend
     image: api-copilot/backend:local
     ports:
-      - "127.0.0.1:8080:8081"
+      - "127.0.0.1:8081:8081"
     environment:
-      APP_ENV: local
+      APP_ENV: local # development sign-in; production sets COPILOT_OIDC_ISSUER_URI instead
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_DB: ${POSTGRES_DB:-api_copilot}
@@ -50,19 +99,12 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-postgres-password}
       COPILOT_AGENT_URL: http://agent-service:8001
       # Shared with the agent service: service tokens and approval tokens.
-      COPILOT_PLATFORM_TOKEN_KEY: ${COPILOT_PLATFORM_TOKEN_KEY:?set in .env}
-      COPILOT_SERVICE_TOKEN_KEY: ${COPILOT_SERVICE_TOKEN_KEY:?set in .env}
-      COPILOT_APPROVAL_KEY: ${COPILOT_APPROVAL_KEY:?set in .env}
-      COPILOT_DEV_TOKEN_ENABLED: "true"
+      COPILOT_PLATFORM_TOKEN_KEY: ${COPILOT_PLATFORM_TOKEN_KEY:?run ./setup.sh or set it in .env}
+      COPILOT_SERVICE_TOKEN_KEY: ${COPILOT_SERVICE_TOKEN_KEY:?run ./setup.sh or set it in .env}
+      COPILOT_APPROVAL_KEY: ${COPILOT_APPROVAL_KEY:?run ./setup.sh or set it in .env}
     depends_on:
-      postgres:
+      agent-service:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8081/api/v1/health || exit 1"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
     restart: unless-stopped
 
   # ─── Frontend ────────────────────────────────────────────────────────────
@@ -75,6 +117,8 @@ services:
     image: api-copilot/frontend:local
     ports:
       - "127.0.0.1:3000:3000"
+    environment:
+      BACKEND_URL: http://backend:8081
     depends_on:
       - backend
     restart: unless-stopped

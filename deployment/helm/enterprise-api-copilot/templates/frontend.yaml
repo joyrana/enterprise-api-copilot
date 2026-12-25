@@ -1,0 +1,84 @@
+{{- $ctx := dict "root" . "component" "frontend" }}
+{{- $name := printf "%s-frontend" (include "copilot.name" .) }}
+{{- $idp := "" }}
+{{- if .Values.auth.issuer }}
+{{- $u := urlParse .Values.auth.issuer }}
+{{- $idp = printf "%s://%s" $u.scheme $u.host }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.frontend.replicas }}
+  selector:
+    matchLabels: {{- include "copilot.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "copilot.labels" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "copilot.name" . }}
+      automountServiceAccountToken: false
+      securityContext: {{- include "copilot.podSecurity" . | nindent 8 }}
+        runAsUser: 101
+        fsGroup: 101
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: frontend
+          image: {{ include "copilot.image" $ctx }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "copilot.containerSecurity" . | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: BACKEND_URL, value: "http://{{ include "copilot.name" . }}-backend:8081" }
+            - { name: CSP_CONNECT_SRC, value: {{ $idp | quote }} }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+          resources: {{- toYaml .Values.frontend.resources | nindent 12 }}
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: conf, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "copilot.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 80, targetPort: http }
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "copilot.name" . }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+  annotations: {{- toYaml .Values.ingress.annotations | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tlsSecret }}
+  tls:
+    - hosts: [{{ .Values.ingress.host | quote }}]
+      secretName: {{ .Values.ingress.tlsSecret }}
+  {{- end }}
+  rules:
+    - host: {{ required "ingress.host is required" .Values.ingress.host | quote }}
+      http:
+        paths:
+          # The web server proxies /api to the backend, so one route is enough.
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: {{ $name }}, port: { name: http } }
+{{- end }}

@@ -1,0 +1,95 @@
+{{- $ctx := dict "root" . "component" "backend" }}
+{{- $name := printf "%s-backend" (include "copilot.name" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+spec:
+  {{- if not .Values.backend.autoscaling.enabled }}
+  replicas: {{ .Values.backend.replicas }}
+  {{- end }}
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: {{- include "copilot.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "copilot.labels" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "copilot.name" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext: {{- include "copilot.podSecurity" . | nindent 8 }}
+        runAsUser: 65532
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "copilot.selector" $ctx | nindent 14 }}
+      containers:
+        - name: backend
+          image: {{ include "copilot.image" $ctx }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- include "copilot.containerSecurity" . | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8081 }
+          env:
+            - { name: POSTGRES_HOST, value: {{ .Values.database.host | quote }} }
+            - { name: POSTGRES_PORT, value: {{ .Values.database.port | quote }} }
+            - { name: POSTGRES_DB, value: {{ .Values.database.name | quote }} }
+            - { name: POSTGRES_USER, value: {{ .Values.database.user | quote }} }
+            - { name: POSTGRES_SSLMODE, value: {{ .Values.database.sslmode | quote }} }
+            {{- include "copilot.secretEnv" (dict "root" . "name" "POSTGRES_PASSWORD" "key" "postgres-password") | nindent 12 }}
+            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_SERVICE_TOKEN_KEY" "key" "service-token-key") | nindent 12 }}
+            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_APPROVAL_KEY" "key" "approval-key") | nindent 12 }}
+            - { name: COPILOT_AGENT_URL, value: "http://{{ include "copilot.name" . }}-agent:8001" }
+            - { name: COPILOT_ENVIRONMENTS, value: {{ join "," .Values.environments | quote }} }
+            - { name: COPILOT_DEFAULT_ENVIRONMENT, value: {{ .Values.defaultEnvironment | quote }} }
+            {{- if .Values.auth.local }}
+            - { name: APP_ENV, value: local }
+            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_PLATFORM_TOKEN_KEY" "key" "platform-token-key") | nindent 12 }}
+            {{- else }}
+            - { name: COPILOT_OIDC_ISSUER_URI, value: {{ .Values.auth.issuer | quote }} }
+            - { name: COPILOT_OIDC_AUDIENCE, value: {{ .Values.auth.audience | quote }} }
+            - { name: COPILOT_OIDC_WEB_CLIENT_ID, value: {{ .Values.auth.webClientId | quote }} }
+            - { name: COPILOT_OIDC_CLI_CLIENT_ID, value: {{ .Values.auth.cliClientId | quote }} }
+            - { name: COPILOT_OIDC_TENANT_CLAIM, value: {{ .Values.auth.tenantClaim | quote }} }
+            - { name: COPILOT_OIDC_ROLES_CLAIM, value: {{ .Values.auth.rolesClaim | quote }} }
+            - { name: COPILOT_OIDC_FIXED_TENANT, value: {{ .Values.auth.fixedTenant | quote }} }
+            - { name: COPILOT_AUTH_MAX_TTL_SECONDS, value: {{ .Values.auth.maxTtlSeconds | quote }} }
+            {{- end }}
+            {{- range $k, $v := .Values.backend.env }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 40
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.backend.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "copilot.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 8081, targetPort: http }

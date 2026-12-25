@@ -1,0 +1,13 @@
+Enterprise API Copilot {{ .Chart.AppVersion }} is starting.
+
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "copilot.name" . }}-agent
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ include "copilot.name" . }}-frontend 3000:80
+
+{{- if .Values.auth.local }}
+
+WARNING: development sign-in is on. Anyone who can reach this service can act as any user.
+{{- end }}
+{{- if not .Values.writeEnvironments }}
+
+No environment accepts writes. Add one to writeEnvironments when you are ready.
+{{- end }}

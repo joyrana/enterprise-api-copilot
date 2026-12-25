@@ -1,108 +1,100 @@
-# Default values for enterprise-api-copilot Helm chart.
-# Override in values-<env>.yaml for each environment.
+# Enterprise API Copilot. Every value without a safe default is required and checked at install
+# time (templates/_helpers.tpl). PostgreSQL, the identity provider and the model server are
+# external: run them the way you run yours.
 
-global:
-  imageRegistry: ""
-  imagePullSecrets: []
+image:
+  registry: ghcr.io/joyrana/enterprise-api-copilot
+  tag: "" # default: the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
 
-# ─── Backend ─────────────────────────────────────────────────────────────────
+# A Secret you create (or an operator syncs) with these keys. The chart never holds secrets.
+#   service-token-key   >= 32 random bytes: platform -> agent authentication
+#   approval-key        >= 32 random bytes: signs approvals
+#   postgres-password
+#   platform-token-key  >= 32 random bytes: only with auth.local (development)
+existingSecret: ""
+
+database:
+  host: ""
+  port: 5432
+  name: api_copilot
+  user: api_copilot
+  sslmode: require # disable | require | verify-full
+
+# Sign-in. An OIDC issuer is required unless local development sign-in is chosen on purpose.
+auth:
+  local: false # DEVELOPMENT ONLY: anyone who can reach the service can sign in as anyone
+  issuer: ""
+  audience: copilot-platform
+  webClientId: copilot-web
+  cliClientId: copilot-cli
+  tenantClaim: tenant_id
+  rolesClaim: roles
+  fixedTenant: ""
+  maxTtlSeconds: 3600
+
+# Environments the agent may call, and which of them accept writes.
+environments: [sandbox]
+writeEnvironments: []
+defaultEnvironment: sandbox
+
+agent:
+  replicas: 2
+  # Role -> permissions (ADR-0013). Empty: the policy shipped in the image.
+  policy: ""
+  allowSelfApproval: false
+  llm:
+    provider: none # none | mlx | anthropic
+    baseUrl: ""
+    model: ""
+    concurrency: 1
+  # Plain environment variables, for example COPILOT_GATEWAY_STAGING_BASE_URL.
+  env: {}
+  # Secrets loaded as environment variables, for example gateway client secrets
+  # (COPILOT_GATEWAY_STAGING_CLIENT_SECRET) or ANTHROPIC_API_KEY.
+  envFromSecrets: []
+  resources:
+    requests: { cpu: 250m, memory: 384Mi }
+    limits: { memory: 1Gi }
+  autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 6, targetCPU: 70 }
+
 backend:
-  enabled: true
-  image:
-    repository: api-copilot/backend
-    tag: "0.1.0"
-    pullPolicy: IfNotPresent
-  replicaCount: 2
+  replicas: 2
+  env: {}
   resources:
-    requests:
-      cpu: "500m"
-      memory: "512Mi"
-    limits:
-      cpu: "2"
-      memory: "2Gi"
-  service:
-    type: ClusterIP
-    port: 8080
-  ingress:
-    enabled: true
-    className: nginx
-    annotations: {}
-    hosts:
-      - host: api-copilot.example.com
-        paths:
-          - path: /api
-            pathType: Prefix
-  autoscaling:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 10
-    targetCPUUtilizationPercentage: 70
-  env:
-    POSTGRES_HOST: ""
-    POSTGRES_PORT: "5432"
-    POSTGRES_DB: api_copilot
-    REDIS_HOST: ""
-    REDIS_PORT: "6379"
-  envFromSecrets:
-    - name: copilot-secrets
-      keys:
-        - POSTGRES_USER
-        - POSTGRES_PASSWORD
-        - OPENAI_API_KEY
-        - JWT_SECRET
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+  autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 6, targetCPU: 70 }
 
-# ─── Frontend ─────────────────────────────────────────────────────────────────
 frontend:
-  enabled: true
-  image:
-    repository: api-copilot/frontend
-    tag: "0.1.0"
-    pullPolicy: IfNotPresent
-  replicaCount: 2
+  replicas: 2
   resources:
-    requests:
-      cpu: "100m"
-      memory: "128Mi"
-    limits:
-      cpu: "500m"
-      memory: "256Mi"
-  service:
-    type: ClusterIP
-    port: 3000
-  ingress:
-    enabled: true
-    className: nginx
-    hosts:
-      - host: api-copilot.example.com
-        paths:
-          - path: /
-            pathType: Prefix
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }
 
-# ─── PostgreSQL (Bitnami) ─────────────────────────────────────────────────────
-postgresql:
+ingress:
+  enabled: false
+  className: nginx
+  host: ""
+  tlsSecret: ""
+  annotations:
+    # Event streams stay open while a run executes.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+
+retention:
+  days: 90
+  schedule: "23 2 * * *"
+
+# Default-deny between the parts: web -> backend -> agent. Needs a CNI that enforces it.
+networkPolicy:
   enabled: true
-  auth:
-    database: api_copilot
-    username: api_copilot
-    existingSecret: copilot-db-secret
-  primary:
-    persistence:
-      enabled: true
-      size: 10Gi
 
-# ─── Redis (Bitnami) ──────────────────────────────────────────────────────────
-redis:
-  enabled: true
-  auth:
-    enabled: true
-    existingSecret: copilot-redis-secret
-  master:
-    persistence:
-      enabled: true
-      size: 2Gi
-
-# ─── Service Account ─────────────────────────────────────────────────────────
 serviceAccount:
-  create: true
   annotations: {}
-  name: ""
+
+# Synthetic API gateway for demos and tests. Never enable it next to real gateways.
+sandbox:
+  enabled: false
+  clientSecret: "" # required when enabled

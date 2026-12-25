@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "copilot.name" . }}
+  labels: {{- include "copilot.labels" (dict "root" . "component" "common") | nindent 4 }}
+  {{- with .Values.serviceAccount.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+{{- range $component := list "agent" "backend" "frontend" }}
+{{- $ctx := dict "root" $ "component" $component }}
+{{- $name := printf "%s-%s" (include "copilot.name" $) $component }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "copilot.selector" $ctx | nindent 6 }}
+{{- $scaling := (index $.Values $component).autoscaling | default dict }}
+{{- if $scaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels: {{- include "copilot.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ $name }} }
+  minReplicas: {{ $scaling.minReplicas }}
+  maxReplicas: {{ $scaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ $scaling.targetCPU }} }
+{{- end }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+{{- /* Who may call whom. The agent is reachable from the backend only. */}}
+{{- range $to, $rule := dict "agent" (dict "from" "backend" "port" 8001) "backend" (dict "from" "frontend" "port" 8081) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "copilot.name" $ }}-{{ $to }}
+  labels: {{- include "copilot.labels" (dict "root" $ "component" $to) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "copilot.selector" (dict "root" $ "component" $to) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "copilot.selector" (dict "root" $ "component" $rule.from) | nindent 14 }}
+      ports:
+        - { port: {{ $rule.port }} }
+{{- end }}
+{{- end }}

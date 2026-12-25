@@ -1,0 +1,12 @@
+.git
+.venv
+.copilot
+.env
+**/node_modules
+**/target
+**/dist
+**/__pycache__
+**/.mypy_cache
+**/.ruff_cache
+**/.pytest_cache
+evals/reports
