@@ -15,8 +15,10 @@ import io.enterprise.copilot.infrastructure.adapter.outbound.persistence.Platfor
 import io.enterprise.copilot.infrastructure.config.CopilotProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -103,8 +105,14 @@ public class RunController {
       body.put("conversation_id", request.conversationId());
     }
     AgentGateway.Response response =
-        agent.send("POST", "/internal/v1/runs", AgentSupport.query("mode", mode), caller, body);
-    audit(caller, "run.create", runIdOf(response), response.status(), http);
+        audited(
+            caller,
+            "run.create",
+            null,
+            http,
+            () ->
+                agent.send(
+                    "POST", "/internal/v1/runs", AgentSupport.query("mode", mode), caller, body));
     return AgentSupport.relay(response);
   }
 
@@ -169,18 +177,8 @@ public class RunController {
     String token = minter.mint(request.actionHash(), caller.subject(), caller.tenantId());
     ObjectNode body = mapper.createObjectNode();
     body.put("approval_token", token);
-    body.put("approver", caller.subject());
     AgentGateway.Response resumed =
-        agent.send(
-            "POST",
-            "/internal/v1/runs/" + safe(runId) + "/resume",
-            AgentSupport.query(),
-            caller,
-            body);
-    audit(caller, "run.approve", runId, resumed.status(), http);
-    if (resumed.ok()) {
-      decide(runId, caller, request.actionHash(), "APPROVED", null);
-    }
+        decide(caller, runId, request.actionHash(), "APPROVED", null, "/resume", body, http);
     return AgentSupport.relay(resumed);
   }
 
@@ -206,17 +204,9 @@ public class RunController {
     if (request.reason() != null) {
       body.put("reason", request.reason());
     }
+    String hash = pending.path("action_hash").asText();
     AgentGateway.Response rejected =
-        agent.send(
-            "POST",
-            "/internal/v1/runs/" + safe(runId) + "/reject",
-            AgentSupport.query(),
-            caller,
-            body);
-    audit(caller, "run.reject", runId, rejected.status(), http);
-    if (rejected.ok()) {
-      decide(runId, caller, pending.path("action_hash").asText(), "REJECTED", request.reason());
-    }
+        decide(caller, runId, hash, "REJECTED", request.reason(), "/reject", body, http);
     return AgentSupport.relay(rejected);
   }
 
@@ -238,14 +228,14 @@ public class RunController {
     Caller caller = Caller.of(jwt);
     ObjectNode body = mapper.createObjectNode();
     body.put("message", request.message());
+    String path = "/internal/v1/runs/" + safe(runId) + "/clarify";
     AgentGateway.Response response =
-        agent.send(
-            "POST",
-            "/internal/v1/runs/" + safe(runId) + "/clarify",
-            AgentSupport.query(),
+        audited(
             caller,
-            body);
-    audit(caller, "run.clarify", runId, response.status(), http);
+            "run.clarify",
+            runId,
+            http,
+            () -> agent.send("POST", path, AgentSupport.query(), caller, body));
     return AgentSupport.relay(response);
   }
 
@@ -307,13 +297,75 @@ public class RunController {
         : "-";
   }
 
-  // The action already happened (or was refused) upstream: a failing record must not turn that
-  // into an error the client would retry.
-  private void decide(String runId, Caller caller, String hash, String decision, String reason) {
+  /**
+   * Records the decision, then lets the agent act on it. If it cannot be recorded, nothing happens;
+   * if the agent does not answer, the record says so instead of being missing.
+   */
+  private AgentGateway.Response decide(
+      Caller caller,
+      String runId,
+      String hash,
+      String decision,
+      String reason,
+      String endpoint,
+      ObjectNode body,
+      HttpServletRequest http) {
+    String id;
     try {
-      store.recordDecision(runId, caller.tenantId(), hash, decision, caller.subject(), reason);
-    } catch (RuntimeException e) {
+      id = store.openDecision(runId, caller.tenantId(), hash, decision, caller.subject(), reason);
+    } catch (DataAccessException e) {
       log.error("could not record the {} decision for {}", decision, runId, e);
+      throw new ApiException(
+          HttpStatus.SERVICE_UNAVAILABLE,
+          "DECISION_NOT_RECORDED",
+          "The decision could not be recorded, so nothing was executed. Try again.");
+    }
+    String action = "APPROVED".equals(decision) ? "run.approve" : "run.reject";
+    String outcome = "UNKNOWN";
+    try {
+      AgentGateway.Response response =
+          audited(
+              caller,
+              action,
+              runId,
+              http,
+              () ->
+                  agent.send(
+                      "POST",
+                      "/internal/v1/runs/" + safe(runId) + endpoint,
+                      AgentSupport.query(),
+                      caller,
+                      body));
+      outcome = response.ok() ? "DONE" : response.status() >= 500 ? "UNKNOWN" : "REFUSED";
+      return response;
+    } finally {
+      complete(id, outcome);
+    }
+  }
+
+  private void complete(String decisionId, String outcome) {
+    try {
+      store.completeDecision(decisionId, outcome);
+    } catch (DataAccessException e) {
+      log.error("could not complete decision {} with {}", decisionId, outcome, e);
+    }
+  }
+
+  /** Audits the call whether the agent answers, refuses or does not respond at all. */
+  private AgentGateway.Response audited(
+      Caller caller,
+      String action,
+      String resource,
+      HttpServletRequest http,
+      Supplier<AgentGateway.Response> call) {
+    try {
+      AgentGateway.Response response = call.get();
+      audit(
+          caller, action, resource != null ? resource : runIdOf(response), response.status(), http);
+      return response;
+    } catch (ApiException e) {
+      audit(caller, action, resource != null ? resource : "-", e.getStatus().value(), http);
+      throw e;
     }
   }
 

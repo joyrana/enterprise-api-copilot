@@ -43,6 +43,12 @@ from ai.models.limiter import ModelBusyError
 from ai.storage.sql_store import SqlRuntimeStore
 from skills.runtime.approval_service import ApprovalService
 from skills.runtime.contracts import Principal
+from skills.runtime.policy import (
+    APPROVAL_GRANT,
+    RUNS_READ_ALL,
+    LocalPolicyEngine,
+    PolicyDecisionPort,
+)
 from skills.runtime.redaction import redact, redact_text
 
 _log = logging.getLogger("copilot.runs")
@@ -135,10 +141,12 @@ class RunService:
         store: CheckpointStore,
         approvals: ApprovalService | None = None,
         conversations: ConversationStore | None = None,
+        policy: PolicyDecisionPort | None = None,
     ) -> None:
         self.orchestrator = orchestrator
         self.store = store
         self.approvals = approvals
+        self.policy: PolicyDecisionPort = policy or LocalPolicyEngine()
         # The SQL store doubles as the conversation store; otherwise keep them in memory.
         self.conversations: ConversationStore = conversations or (
             store if isinstance(store, SqlRuntimeStore) else InMemoryConversationStore()
@@ -414,7 +422,7 @@ class RunService:
 
     async def clarify(self, run_id: str, principal: Principal, message: str) -> RunState:
         async with self._exclusive(run_id):
-            state = self.get(run_id, principal.tenant_id)
+            state = await self.get_for(run_id, principal)
             if state.principal.subject != principal.subject:
                 # The answer grounds argument values and the run keeps the requester's
                 # permissions, so only the requester may give it (no confused deputy).
@@ -425,6 +433,39 @@ class RunService:
             self.store.save(resumed)
             return resumed
 
+    async def _allowed(self, principal: Principal, permission: str, environment: str) -> bool:
+        decision = await self.policy.decide(principal, frozenset({permission}), environment)
+        return decision.allowed
+
+    async def get_for(self, run_id: str, principal: Principal) -> RunState:
+        """The caller's own run, or any of the tenant's for those who may review them. A
+        colleague's run reads as missing: it can hold API data the caller may not fetch."""
+        state = self.get(run_id, principal.tenant_id)
+        if state.principal.subject != principal.subject and not await self._allowed(
+            principal, RUNS_READ_ALL, state.environment
+        ):
+            raise RunNotFoundError(run_id)
+        return state
+
+    async def _decidable(
+        self, run_id: str, approver: Principal
+    ) -> tuple[RunState, PendingApproval]:
+        """A run this person may approve or reject right now."""
+        state = await self.get_for(run_id, approver)
+        pending = state.pending_approval
+        if not state.status.needs_decision or pending is None:
+            raise RunConflictError("run is not awaiting approval")
+        if not await self._allowed(approver, APPROVAL_GRANT, state.environment):
+            raise RunForbiddenError("approver lacks approval:grant")
+        return state, pending
+
+    def _require_other_person(self, state: RunState, skill_id: str, approver: Principal) -> None:
+        if (
+            approver.subject == state.principal.subject
+            and self.orchestrator.runtime.needs_other_approver(skill_id)
+        ):
+            raise RunForbiddenError("someone other than the requester has to approve this action")
+
     def get(self, run_id: str, tenant_id: str) -> RunState:
         try:
             state = self.store.load(run_id)
@@ -434,19 +475,23 @@ class RunService:
             raise RunNotFoundError(run_id)
         return state
 
-    def list(
-        self, tenant_id: str, *, status: RunStatus | None = None, limit: int = 20
+    async def list_for(
+        self, principal: Principal, *, status: RunStatus | None = None, limit: int = 20
     ) -> list[RunState]:
-        return self.store.list_runs(tenant_id, status=status.value if status else None, limit=limit)
+        everyone = await self._allowed(principal, RUNS_READ_ALL, "*")
+        return self.store.list_runs(
+            principal.tenant_id,
+            status=status.value if status else None,
+            requested_by=None if everyone else principal.subject,
+            limit=limit,
+        )
 
     async def approve(self, run_id: str, approver: Principal, action_hash: str) -> RunState:
         if self.approvals is None:
             raise RunForbiddenError("approvals are not handled by this service")
         async with self._exclusive(run_id):
-            state = self.get(run_id, approver.tenant_id)
-            pending = state.pending_approval
-            if not state.status.needs_decision or pending is None:
-                raise RunConflictError("run is not awaiting approval")
+            state, pending = await self._decidable(run_id, approver)
+            self._require_other_person(state, pending.skill_id, approver)
             if pending.action_hash != action_hash:
                 raise RunConflictError("action hash does not match the pending action")
             try:
@@ -464,36 +509,27 @@ class RunService:
             return resumed
 
     async def resume_with_token(
-        self, run_id: str, tenant_id: str, approval_token: str, approver: str | None = None
+        self, run_id: str, approver: Principal, approval_token: str
     ) -> RunState:
         """Continue after an approval minted elsewhere (the platform owns approvals).
 
-        ``approver`` (the subject the platform vetted) is recorded as an ``approved`` event.
+        The platform vetted the approver; the policy is checked here again, because this is
+        where it is enforced.
         """
         async with self._exclusive(run_id):
-            state = self.get(run_id, tenant_id)
-            if not state.status.needs_decision:
-                raise RunConflictError("run is not awaiting approval")
+            state, pending = await self._decidable(run_id, approver)
+            self._require_other_person(state, pending.skill_id, approver)
             resumed = await self.orchestrator.resume(run_id, approval_token=approval_token)
-            if approver is not None:
-                resumed.events.append(RunEvent(kind="approved", detail={"approver": approver}))
+            resumed.events.append(RunEvent(kind="approved", detail={"approver": approver.subject}))
             self.store.save(resumed)
             return resumed
 
     async def reject(self, run_id: str, approver: Principal, reason: str | None) -> RunState:
         async with self._exclusive(run_id):
-            state = self.get(run_id, approver.tenant_id)
-            if not state.status.needs_decision:
-                raise RunConflictError("run is not awaiting approval")
-            if self.approvals is not None:
-                try:
-                    await self.approvals.check_approver(approver, state.environment)
-                except Exception as exc:
-                    raise RunForbiddenError(str(exc)) from exc
-            if state.status is RunStatus.OUTCOME_UNKNOWN and state.pending_approval is not None:
-                step_id = state.pending_approval.step_id
+            state, pending = await self._decidable(run_id, approver)
+            if state.status is RunStatus.OUTCOME_UNKNOWN:
                 await self.orchestrator.runtime.close_unknown_write(
-                    state.principal.tenant_id, state.idempotency_keys[step_id]
+                    state.principal.tenant_id, state.idempotency_keys[pending.step_id]
                 )
                 state.status = RunStatus.FAILED
                 state.message = (

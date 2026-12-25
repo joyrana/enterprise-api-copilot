@@ -9,6 +9,10 @@ Configuration is read from environment variables (see ``.env.example``):
 ``COPILOT_ENVIRONMENTS``     comma list of enabled environments (default ``sandbox``)
 ``COPILOT_WRITE_ENVIRONMENTS`` comma list accepting writes (default ``sandbox``)
 ``COPILOT_GATEWAY_<ENV>_BASE_URL`` / ``_TOKEN_URL`` / ``_CLIENT_ID`` / ``_CLIENT_SECRET``
+``COPILOT_POLICY_FILE``      role → permission table (``deployment/policy/default.yaml``);
+                             required unless mode is local/test
+``COPILOT_ALLOW_SELF_APPROVAL`` ``true`` lets a requester approve their own write (not a
+                             delete); default false
 ``COPILOT_STATE_DB``         durable runs, single-use approvals and idempotency: a
                              ``postgresql://`` URL, or a SQLite path for a single process
                              (in-memory when unset)
@@ -46,7 +50,7 @@ from ai.knowledge.text import tokenize, tokenize_stemmed
 from ai.models.base import ModelProvider
 from ai.models.factory import build_provider
 from ai.models.limiter import FairLimiter, LimitedProvider
-from ai.storage.sql_store import SqlRuntimeStore
+from ai.storage.sql_store import SqlAuditSink, SqlRuntimeStore
 from ai.telemetry import SpanRecorder, Telemetry
 from skills.api.catalog import ApiCatalog
 from skills.api.gateway import ApiGateway, GatewayEnvironment
@@ -57,7 +61,12 @@ from skills.runtime.approvals import ApprovalSigner, InMemoryApprovalStore
 from skills.runtime.audit import AuditSink, InMemoryAuditSink, LoggingAuditSink
 from skills.runtime.http_safety import OutboundPolicy, Resolver, SafeHttpClient, system_resolver
 from skills.runtime.idempotency import InMemoryIdempotencyStore
-from skills.runtime.policy import EnvironmentPolicy, LocalPolicyEngine, PolicyDecisionPort
+from skills.runtime.policy import (
+    EnvironmentPolicy,
+    FilePolicyEngine,
+    LocalPolicyEngine,
+    PolicyDecisionPort,
+)
 from skills.runtime.registry import SkillRegistry
 from skills.runtime.runtime import SkillRuntime
 
@@ -83,6 +92,9 @@ class Settings(BaseModel):
     public_docs_dir: Path | None = SANDBOX_DIR / "docs" / "public"
     tenant_docs_dir: Path | None = SANDBOX_DIR / "docs" / "tenants"
     # Durable runs/approvals/idempotency: a SQLite path or postgresql:// URL; None = in-memory.
+    policy_file: Path | None = None  # required outside local/test
+    # Let the requester approve their own write. Deletes always need a second person.
+    allow_self_approval: bool = False
     state_db: str | None = Field(default=None, repr=False)
     max_response_bytes: int = 1_000_000
     http_timeout_s: float = 10.0
@@ -126,6 +138,10 @@ class Settings(BaseModel):
             write_environments=split("COPILOT_WRITE_ENVIRONMENTS", "sandbox"),
             gateways=gateways,
             insecure_local_gateways=frozenset(insecure),
+            policy_file=Path(env["COPILOT_POLICY_FILE"])
+            if env.get("COPILOT_POLICY_FILE")
+            else None,
+            allow_self_approval=env.get("COPILOT_ALLOW_SELF_APPROVAL", "").lower() == "true",
             state_db=env.get("COPILOT_STATE_DB") or None,
             llm_provider=env.get("COPILOT_LLM_PROVIDER", "").strip().lower() or "mlx",
             llm_model=env.get("COPILOT_LLM_MODEL") or None,
@@ -148,6 +164,7 @@ class Services:
     approval_signer: ApprovalSigner
     audit: AuditSink
     telemetry: Telemetry
+    policy: PolicyDecisionPort
     state: SqlRuntimeStore | None = None
     llm: ModelProvider | None = None
 
@@ -206,10 +223,12 @@ def build_services(
     recorder: SpanRecorder | None = None,
     llm: ModelProvider | None = None,
 ) -> Services:
+    if policy is None and settings.policy_file is not None:
+        policy = FilePolicyEngine.load(settings.policy_file)
     if policy is None and settings.runtime_mode not in {"local", "test"}:
         raise RuntimeError(
-            "a platform policy decision point is required outside local/test mode; "
-            "LocalPolicyEngine is a development stand-in (ADR-0005)"
+            "COPILOT_POLICY_FILE is required outside local/test mode; the built-in role table "
+            "is a development stand-in (ADR-0013)"
         )
     telemetry = Telemetry(recorder)
     state = SqlRuntimeStore.open(settings.state_db) if settings.state_db else None
@@ -253,11 +272,16 @@ def build_services(
     IntentResolver(registry).validate()  # every actionable intent must have skills
     signer = ApprovalSigner(_signing_key(settings))
     audit_sink = audit or (
-        InMemoryAuditSink() if settings.runtime_mode == "test" else LoggingAuditSink()
+        InMemoryAuditSink()
+        if settings.runtime_mode == "test"
+        else SqlAuditSink(state)
+        if state is not None
+        else LoggingAuditSink()
     )
+    policy = policy or LocalPolicyEngine()
     runtime = SkillRuntime(
         registry=registry,
-        policy=policy or LocalPolicyEngine(),
+        policy=policy,
         environments=EnvironmentPolicy(
             allowed=settings.environments, write_enabled=settings.write_environments
         ),
@@ -266,6 +290,7 @@ def build_services(
         idempotency_store=state if state is not None else InMemoryIdempotencyStore(),
         audit_sink=audit_sink,
         telemetry=telemetry,
+        allow_self_approval=settings.allow_self_approval,
     )
     return Services(
         settings=settings,
@@ -278,6 +303,7 @@ def build_services(
         approval_signer=signer,
         audit=audit_sink,
         telemetry=telemetry,
+        policy=policy,
         state=state,
         llm=llm or _limited(settings),
     )

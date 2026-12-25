@@ -103,6 +103,23 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ApiOperation"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/v1/audit:
+    get:
+      operationId: listAudit
+      description: Skill invocations of the caller's tenant, newest first. Needs `audit:read`.
+      parameters:
+        - {name: run_id, in: query, schema: {type: string}}
+        - {name: before, in: query, schema: {type: string, format: date-time}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        "200":
+          description: Audit events
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuditPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /api/v1/runs:
     get:
       operationId: listRuns
@@ -111,7 +128,7 @@ paths:
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
       responses:
         "200":
-          description: Runs visible to the caller's tenant, newest first
+          description: The caller's own runs, newest first; the whole tenant's for approvers and admins
           content:
             application/json:
               schema:
@@ -310,6 +327,28 @@ components:
         service: {type: string}
         version: {type: string}
         mode: {type: string}
+    AuditEvent:
+      type: object
+      required: [timestamp, skill_id, side_effect, subject, environment, correlation_id, outcome]
+      properties:
+        timestamp: {type: string, format: date-time}
+        skill_id: {type: string}
+        side_effect: {type: string, enum: [NONE, READ, WRITE, DESTRUCTIVE]}
+        subject: {type: string}
+        environment: {type: string}
+        correlation_id: {type: string}
+        run_id: {type: [string, "null"]}
+        outcome: {type: string, enum: [succeeded, failed, denied, replayed, unknown]}
+        error_code: {type: [string, "null"]}
+        action_hash: {type: [string, "null"]}
+        approval_id: {type: [string, "null"]}
+        approver: {type: [string, "null"]}
+        arguments: {type: object, description: Redacted}
+    AuditPage:
+      type: object
+      required: [events]
+      properties:
+        events: {type: array, items: {$ref: "#/components/schemas/AuditEvent"}}
     DevTokenRequest:
       type: object
       additionalProperties: false

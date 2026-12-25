@@ -288,13 +288,52 @@ def test_reject_flow(env: tuple[TestClient, Harness]) -> None:
     run = call(client, "POST", "/api/v1/runs", alice, json={"query": WRITE}).json()
     assert (
         call(client, "POST", f"/api/v1/runs/{run['run_id']}/reject", vic, json={}).status_code
-        == 403
+        == 404  # a colleague's run is not visible to a viewer
     )
     rejected = call(
         client, "POST", f"/api/v1/runs/{run['run_id']}/reject", priya, json={"reason": "not today"}
     ).json()
     assert rejected["status"] == "REJECTED" and rejected["pending_approval"] is None
     assert len(h.app.state.sandbox.tenant("acme").payments) == before
+
+
+def test_runs_are_visible_to_their_requester_and_to_approvers(
+    env: tuple[TestClient, Harness],
+) -> None:
+    client, _ = env
+    alice, priya, vic = login(client, "alice"), login(client, "priya"), login(client, "vic")
+    run_id = call(client, "POST", "/api/v1/runs", alice, json={"query": WRITE}).json()["run_id"]
+    for token, visible in ((alice, True), (priya, True), (vic, False)):
+        got = call(client, "GET", f"/api/v1/runs/{run_id}", token)
+        listed = call(client, "GET", "/api/v1/runs", token).json()["runs"]
+        assert got.status_code == (200 if visible else 404)
+        assert (run_id in {r["run_id"] for r in listed}) is visible
+    with client.stream(
+        "GET", f"/api/v1/runs/{run_id}/events", headers={"Authorization": f"Bearer {vic}"}
+    ) as stream:
+        stream.read()
+    assert CONTRACT.check(stream).status_code == 404
+
+
+def test_nobody_approves_their_own_write_and_the_audit_trail_shows_it(
+    env: tuple[TestClient, Harness],
+) -> None:
+    client, h = env
+    root, priya = login(client, "root"), login(client, "priya")
+    before = len(h.app.state.sandbox.tenant("acme").payments)
+    run = call(client, "POST", "/api/v1/runs", root, json={"query": WRITE}).json()
+    path = f"/api/v1/runs/{run['run_id']}/approve"
+    body = {"action_hash": run["pending_approval"]["action_hash"]}
+    assert call(client, "POST", path, root, json=body).status_code == 403
+    assert len(h.app.state.sandbox.tenant("acme").payments) == before
+    assert call(client, "POST", path, priya, json=body).json()["status"] == "COMPLETED"
+
+    assert call(client, "GET", "/api/v1/audit", priya).status_code == 403
+    assert call(client, "GET", "/api/v1/audit", root, params={"limit": 0}).status_code == 400
+    page = call(client, "GET", "/api/v1/audit", root, params={"run_id": run["run_id"]}).json()
+    write = page["events"][0]
+    assert write["outcome"] == "succeeded" and write["skill_id"] == "api.call.write"
+    assert write["subject"] == "root" and write["approver"] == "priya"
 
 
 def test_conversations_and_clarification(env: tuple[TestClient, Harness]) -> None:
@@ -353,6 +392,12 @@ def test_conversations_and_clarification(env: tuple[TestClient, Harness]) -> Non
     assert (
         call(
             client, "POST", f"/api/v1/runs/{asked['run_id']}/clarify", vic, json={"message": "₹9"}
+        ).status_code
+        == 404
+    )
+    assert (  # an approver can see the run, but still not answer for the requester
+        call(
+            client, "POST", f"/api/v1/runs/{asked['run_id']}/clarify", priya, json={"message": "₹9"}
         ).status_code
         == 403
     )

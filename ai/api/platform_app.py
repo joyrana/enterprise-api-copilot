@@ -23,6 +23,7 @@ from starlette.routing import Route
 
 from ai.agent.contracts import RunStatus
 from ai.agent.orchestrator import CheckpointStore, InMemoryCheckpointStore, Orchestrator
+from ai.api.audit import list_audit
 from ai.api.auth import TokenAuthority
 from ai.api.catalog import CatalogApi
 from ai.api.http import ApiProblemError, endpoint, json, parse_body
@@ -31,7 +32,6 @@ from ai.api.sse import stream_run
 from ai.bootstrap import Services
 from skills.runtime.approval_service import ApprovalService
 from skills.runtime.contracts import Principal
-from skills.runtime.policy import LocalPolicyEngine
 
 VERSION = "0.3.0"
 PLATFORM_ISSUER = "copilot-platform"
@@ -112,8 +112,8 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
     orchestrator = Orchestrator(
         services.runtime, llm=services.llm, checkpoints=store, telemetry=services.telemetry
     )
-    approvals = ApprovalService(services.approval_signer, LocalPolicyEngine())
-    runs = RunService(orchestrator, store, approvals)
+    approvals = ApprovalService(services.approval_signer, services.policy)
+    runs = RunService(orchestrator, store, approvals, policy=services.policy)
 
     catalog = CatalogApi(services, config.default_environment)
 
@@ -147,6 +147,9 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
         p = assert_principal(principal)
         return json({"subject": p.subject, "tenant_id": p.tenant_id, "roles": sorted(p.roles)})
 
+    async def audit(request: Request, principal: Principal | None) -> Response:
+        return await list_audit(services, assert_principal(principal), request.query_params)
+
     async def skills(request: Request, principal: Principal | None) -> Response:
         assert_principal(principal)
         return json(catalog.skills())
@@ -173,7 +176,7 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
 
     async def run_events(request: Request, principal: Principal | None) -> Response:
         p = assert_principal(principal)
-        run_id = request.path_params["run_id"]
+        run_id = (await runs.get_for(request.path_params["run_id"], p)).run_id
         return stream_run(
             lambda: runs.get(run_id, p.tenant_id),
             last_event_id=request.headers.get("last-event-id"),
@@ -189,12 +192,12 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
             raise ApiProblemError(400, "VALIDATION_ERROR", "invalid status or limit") from exc
         if not 1 <= limit <= 100:
             raise ApiProblemError(400, "VALIDATION_ERROR", "limit must be 1-100")
-        listed = runs.list(p.tenant_id, status=status, limit=limit)
+        listed = await runs.list_for(p, status=status, limit=limit)
         return json({"runs": [RunView.of(s).model_dump(mode="json") for s in listed]})
 
     async def get_run(request: Request, principal: Principal | None) -> Response:
         p = assert_principal(principal)
-        return _run_json(RunView.of(runs.get(request.path_params["run_id"], p.tenant_id)))
+        return _run_json(RunView.of(await runs.get_for(request.path_params["run_id"], p)))
 
     async def approve(request: Request, principal: Principal | None) -> Response:
         p = assert_principal(principal)
@@ -247,6 +250,7 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
             Route("/api/v1/health", endpoint(health, **public), methods=["GET"]),
             Route("/api/v1/auth/dev-token", endpoint(dev_token, **public), methods=["POST"]),
             Route("/api/v1/me", endpoint(me, **secured), methods=["GET"]),
+            Route("/api/v1/audit", endpoint(audit, **secured), methods=["GET"]),
             Route("/api/v1/skills", endpoint(skills, **secured), methods=["GET"]),
             Route("/api/v1/apis/search", endpoint(search, **secured), methods=["GET"]),
             Route("/api/v1/apis/{operation_id}", endpoint(describe, **secured), methods=["GET"]),

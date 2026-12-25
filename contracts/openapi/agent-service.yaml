@@ -37,6 +37,23 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Readiness"}
         "503": {$ref: "#/components/responses/Readiness"}
+  /internal/v1/audit:
+    get:
+      operationId: agentListAudit
+      description: Skill invocations of the caller's tenant, newest first. Needs `audit:read`.
+      parameters:
+        - {name: run_id, in: query, schema: {type: string}}
+        - {name: before, in: query, schema: {type: string, format: date-time}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        "200":
+          description: Audit events
+          content:
+            application/json:
+              schema: {$ref: "./platform-api.yaml#/components/schemas/AuditPage"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /internal/v1/runs:
     get:
       operationId: agentListRuns
@@ -191,6 +208,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "./platform-api.yaml#/components/schemas/Run"}
+        "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
   /internal/v1/runs/{runId}/events:
@@ -262,7 +280,7 @@ paths:
               required: [approval_token]
               properties:
                 approval_token: {type: string, minLength: 10, maxLength: 4096}
-                approver: {type: string, minLength: 1, maxLength: 128, description: Subject the platform vetted; recorded as an approved event}
+                approver: {type: string, minLength: 1, maxLength: 256, deprecated: true, description: Ignored; the service token names the approver}
       responses:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
@@ -272,6 +290,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "./platform-api.yaml#/components/schemas/Run"}
+        "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
 components:

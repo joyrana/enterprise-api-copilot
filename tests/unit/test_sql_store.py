@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from datetime import UTC, datetime
 
 from ai.agent.contracts import RunEvent, RunState, RunStatus
-from ai.storage.sql_store import SqlRuntimeStore
+from ai.storage.sql_store import SqlAuditSink, SqlRuntimeStore
 from skills.runtime.approval_service import ApprovalService
+from skills.runtime.audit import AuditEvent
 from skills.runtime.contracts import Principal, SkillResult
 from skills.runtime.errors import SkillErrorCode
 from skills.runtime.idempotency import IdempotencyRecord
@@ -171,3 +173,54 @@ def test_purge_removes_only_old_finished_work(open_store: OpenStore) -> None:
     counts = store.purge(1000)
     assert counts["runtime_runs"] == 1 and counts["runtime_conversations"] == 1
     assert [r.run_id[-1] for r in store.list_runs("acme")] == ["4", "3", "2"]
+
+
+def test_conversations_are_tenant_scoped(open_store: OpenStore) -> None:
+    store = open_store()
+    cid = store.create_conversation("acme", "alice").conversation_id
+    store.add_conversation_run(cid, "run_00000000000000b2", "acme")
+    store.add_conversation_run(cid, "run_00000000000000c3", "globex")  # wrong tenant: no-op
+    found = store.get_conversation(cid, "acme")
+    assert found is not None and found.run_ids == ["run_00000000000000b2"]
+    assert store.get_conversation(cid, "globex") is None
+
+
+def _event(i: int, tenant: str) -> AuditEvent:
+    return AuditEvent.build(
+        arguments={"token": "secret-value"},
+        timestamp=datetime.fromtimestamp(1000 + i, UTC),
+        skill_id=f"s{i}",
+        skill_version="1",
+        side_effect="WRITE",
+        tenant_id=tenant,
+        subject="alice",
+        environment="sandbox",
+        correlation_id=f"c{i}",
+        run_id=f"r{i}",
+        outcome="succeeded",
+    )
+
+
+async def test_audit_is_stored_tenant_scoped_and_paged(open_store: OpenStore) -> None:
+    store = open_store()
+    for i, tenant in enumerate(["acme", "acme", "globex"]):
+        await SqlAuditSink(store).emit(_event(i, tenant))
+    assert [e.skill_id for e in store.list_audit("acme")] == ["s1", "s0"]
+    assert [e.skill_id for e in store.list_audit("acme", before=1001)] == ["s0"]
+    assert [e.skill_id for e in store.list_audit("acme", run_id="r0")] == ["s0"]
+    assert store.list_audit("acme")[0].arguments == {"token": "[REDACTED]"}
+
+
+async def test_a_failing_audit_store_does_not_fail_the_action(open_store: OpenStore) -> None:
+    store = open_store()
+    store.close()
+    await SqlAuditSink(store).emit(_event(1, "acme"))
+
+
+async def test_runs_are_listed_per_requester(open_store: OpenStore) -> None:
+    store = open_store()
+    bob = Principal(subject="bob", tenant_id="acme", roles=frozenset())
+    store.save(_run(1, ACME))
+    store.save(_run(2, bob, RunStatus.FAILED))
+    assert [r.query for r in store.list_runs("acme", requested_by="bob")] == ["q2"]
+    assert store.list_runs("acme", requested_by="bob", status="COMPLETED") == []

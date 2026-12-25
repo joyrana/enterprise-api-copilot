@@ -20,6 +20,7 @@ from starlette.routing import Route
 
 from ai.agent.contracts import RunStatus
 from ai.agent.orchestrator import CheckpointStore, Orchestrator
+from ai.api.audit import list_audit
 from ai.api.auth import TokenAuthority
 from ai.api.catalog import CatalogApi
 from ai.api.http import ApiProblemError, endpoint, json, parse_body
@@ -51,7 +52,8 @@ class _Clarify(BaseModel):
 class _Resume(BaseModel):
     model_config = ConfigDict(extra="forbid")
     approval_token: str = Field(min_length=10, max_length=4096)
-    approver: str | None = Field(default=None, min_length=1, max_length=128)
+    # Accepted for compatibility; the approver is the service token's principal.
+    approver: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class _Reject(BaseModel):
@@ -79,6 +81,7 @@ def create_agent_app(
             services.runtime, llm=services.llm, checkpoints=store, telemetry=services.telemetry
         ),
         store,
+        policy=services.policy,
     )
 
     async def health(request: Request, _: Principal | None) -> Response:
@@ -113,7 +116,7 @@ def create_agent_app(
 
     async def events(request: Request, principal: Principal | None) -> Response:
         p = assert_principal(principal)
-        run_id = request.path_params["run_id"]
+        run_id = (await runs.get_for(request.path_params["run_id"], p)).run_id
         return stream_run(
             lambda: runs.get(run_id, p.tenant_id),
             last_event_id=request.headers.get("last-event-id"),
@@ -122,15 +125,13 @@ def create_agent_app(
     async def get(request: Request, principal: Principal | None) -> Response:
         p = assert_principal(principal)
         return json(
-            RunView.of(runs.get(request.path_params["run_id"], p.tenant_id)).model_dump(mode="json")
+            RunView.of(await runs.get_for(request.path_params["run_id"], p)).model_dump(mode="json")
         )
 
     async def resume(request: Request, principal: Principal | None) -> Response:
         p = assert_principal(principal)
         body = await parse_body(request, _Resume)
-        state = await runs.resume_with_token(
-            request.path_params["run_id"], p.tenant_id, body.approval_token, body.approver
-        )
+        state = await runs.resume_with_token(request.path_params["run_id"], p, body.approval_token)
         return json(RunView.of(state).model_dump(mode="json"))
 
     async def reject(request: Request, principal: Principal | None) -> Response:
@@ -150,7 +151,7 @@ def create_agent_app(
             raise ApiProblemError(400, "VALIDATION_ERROR", "invalid status or limit") from exc
         if not 1 <= limit <= 100:
             raise ApiProblemError(400, "VALIDATION_ERROR", "limit must be 1-100")
-        listed = runs.list(p.tenant_id, status=status, limit=limit)
+        listed = await runs.list_for(p, status=status, limit=limit)
         return json({"runs": [RunView.of(s).model_dump(mode="json") for s in listed]})
 
     def conversation_json(conversation_id: str, p: Principal, status: int = 200) -> Response:
@@ -176,6 +177,9 @@ def create_agent_app(
         p = assert_principal(principal)
         return conversation_json(request.path_params["conversation_id"], p)
 
+    async def audit(request: Request, principal: Principal | None) -> Response:
+        return await list_audit(services, assert_principal(principal), request.query_params)
+
     async def skills(request: Request, principal: Principal | None) -> Response:
         assert_principal(principal)
         return json(catalog.skills())
@@ -200,6 +204,7 @@ def create_agent_app(
             Route("/internal/v1/ready", endpoint(ready, authority=None), methods=["GET"]),
             Route("/internal/v1/runs", endpoint(start, authority=authority), methods=["POST"]),
             Route("/internal/v1/runs", endpoint(list_runs, authority=authority), methods=["GET"]),
+            Route("/internal/v1/audit", endpoint(audit, authority=authority), methods=["GET"]),
             Route("/internal/v1/skills", endpoint(skills, authority=authority), methods=["GET"]),
             Route(
                 "/internal/v1/apis/search", endpoint(search, authority=authority), methods=["GET"]

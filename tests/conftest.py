@@ -54,7 +54,8 @@ def open_store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[OpenS
 
     yield open_
     if request.param == "postgres":
-        with opened[0]._tx() as cur:
+        cleaner = open_()  # the test may have closed its own
+        with cleaner._tx() as cur:
             cur.execute(f"DROP SCHEMA {schema} CASCADE")
     for store in opened:
         store.close()

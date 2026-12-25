@@ -61,7 +61,7 @@ public class HttpAgentGateway implements AgentGateway {
   @Override
   public Response send(
       String method, String path, Map<String, String> query, Caller caller, JsonNode body) {
-    StringBuilder uri = new StringBuilder(baseUrl).append(path);
+    StringBuilder uri = new StringBuilder(path);
     String separator = "?";
     for (Map.Entry<String, String> entry : query.entrySet()) {
       uri.append(separator)
@@ -71,7 +71,7 @@ public class HttpAgentGateway implements AgentGateway {
       separator = "&";
     }
     HttpRequest.Builder request =
-        HttpRequest.newBuilder(URI.create(uri.toString()))
+        HttpRequest.newBuilder(target(uri.toString()))
             .timeout(timeout)
             .header("Authorization", "Bearer " + tokens.issueServiceToken(caller))
             .header("Accept", "application/json");
@@ -104,6 +104,20 @@ public class HttpAgentGateway implements AgentGateway {
     }
   }
 
+  /**
+   * The address of an agent endpoint. Paths carry ids from the request, so anything that is not a
+   * plain path below {@code /internal/v1/} is refused here, whatever the caller checked: requests
+   * can only ever go to the configured agent.
+   */
+  private URI target(String pathAndQuery) {
+    if (!pathAndQuery.matches(
+            "/internal/v1/[A-Za-z0-9_.~%-]+(/[A-Za-z0-9_.~%-]+)*(\\?[A-Za-z0-9_.~%=&+:,;@!$'()*/?-]*)?")
+        || pathAndQuery.contains("..")) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "not found");
+    }
+    return URI.create(baseUrl + pathAndQuery);
+  }
+
   private static Integer parseInt(String value) {
     try {
       return Integer.valueOf(value.trim());
@@ -123,7 +137,7 @@ public class HttpAgentGateway implements AgentGateway {
   public void stream(String path, Caller caller, String lastEventId, OutputStream out)
       throws IOException {
     HttpRequest.Builder request =
-        HttpRequest.newBuilder(URI.create(baseUrl + path))
+        HttpRequest.newBuilder(target(path))
             .header("Authorization", "Bearer " + tokens.issueServiceToken(caller))
             .header("Accept", "text/event-stream")
             .GET();

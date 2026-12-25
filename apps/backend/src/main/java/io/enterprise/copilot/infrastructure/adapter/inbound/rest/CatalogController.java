@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriUtils;
 import tools.jackson.databind.JsonNode;
 
-/** Skills and API catalog reads, served by the agent service's skill runtime. */
+/** Skills, API catalog and audit reads, served by the agent service's skill runtime. */
 @RestController
 @RequestMapping("/api/v1")
 public class CatalogController {
@@ -85,6 +85,30 @@ public class CatalogController {
             "GET",
             "/internal/v1/apis/" + UriUtils.encodePathSegment(operationId, StandardCharsets.UTF_8),
             AgentSupport.query(),
+            Caller.of(jwt),
+            null));
+  }
+
+  /**
+   * Skill invocations of the caller's tenant (the agent requires {@code audit:read}).
+   *
+   * @param jwt the verified token
+   * @param runId only this run, or null
+   * @param before only events before this time, or null
+   * @param limit the page size, or null
+   * @return the audit page
+   */
+  @GetMapping("/audit")
+  public ResponseEntity<JsonNode> audit(
+      @AuthenticationPrincipal Jwt jwt,
+      @RequestParam(name = "run_id", required = false) String runId,
+      @RequestParam(name = "before", required = false) String before,
+      @RequestParam(name = "limit", required = false) String limit) {
+    return AgentSupport.relay(
+        agent.send(
+            "GET",
+            "/internal/v1/audit",
+            AgentSupport.query("run_id", runId, "before", before, "limit", limit),
             Caller.of(jwt),
             null));
   }

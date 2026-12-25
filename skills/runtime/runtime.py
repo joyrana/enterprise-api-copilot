@@ -60,6 +60,7 @@ class SkillRuntime:
         audit_sink: AuditSink,
         telemetry: Telemetry | None = None,
         sleep: Sleeper = asyncio.sleep,
+        allow_self_approval: bool = False,
     ) -> None:
         self.registry = registry
         self._policy = policy
@@ -70,6 +71,14 @@ class SkillRuntime:
         self._audit = audit_sink
         self._telemetry = telemetry or Telemetry()
         self._sleep = sleep
+        self._allow_self_approval = allow_self_approval
+
+    def needs_other_approver(self, skill_id: str) -> bool:
+        """Whether the person who requested this action may not approve it."""
+        skill = self.registry.get(skill_id)
+        return skill is None or (
+            skill.side_effect is SideEffect.DESTRUCTIVE or not self._allow_self_approval
+        )
 
     def compute_action_hash(
         self, skill_id: str, arguments: dict[str, Any], ctx: InvocationContext
@@ -274,13 +283,10 @@ class SkillRuntime:
                     return self._failure(
                         skill.id, skill.version, ctx, approval_error, started, act
                     ), denied
-                if (
-                    skill.side_effect is SideEffect.DESTRUCTIVE
-                    and grant.approver == ctx.principal.subject
-                ):
+                if grant.approver == ctx.principal.subject and self.needs_other_approver(skill.id):
                     err = SkillError(
                         SkillErrorCode.APPROVAL_INVALID,
-                        "destructive actions need an approver other than the requester",
+                        "this action needs an approver other than the requester",
                     )
                     return self._failure(skill.id, skill.version, ctx, err, started, act), denied
                 if not await self._approvals.consume(grant.approval_id, grant.expires_at):

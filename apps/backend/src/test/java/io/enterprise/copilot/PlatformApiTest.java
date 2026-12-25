@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import io.enterprise.copilot.application.AgentGateway;
+import io.enterprise.copilot.application.ApiException;
 import io.enterprise.copilot.application.Caller;
 import io.enterprise.copilot.application.TokenService;
 import io.enterprise.copilot.infrastructure.adapter.outbound.persistence.PlatformStore;
@@ -35,6 +36,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -384,14 +386,37 @@ class PlatformApiTest {
     FakeAgent.Call resume = agent.calls.get(agent.calls.size() - 1);
     assertThat(resume.path()).isEqualTo("/internal/v1/runs/" + RUN + "/resume");
     assertThat(resume.caller().subject()).isEqualTo("priya");
-    assertThat(resume.body().get("approver").asText()).isEqualTo("priya");
     assertThat(resume.body().get("approval_token").asText()).startsWith("v1.");
     List<java.util.Map<String, Object>> decisions = store.decisions(RUN, "acme");
     assertThat(decisions).hasSize(1);
     assertThat(decisions.get(0))
         .containsEntry("decision", "APPROVED")
-        .containsEntry("decided_by", "priya");
+        .containsEntry("decided_by", "priya")
+        .containsEntry("outcome", "DONE");
     assertThat(store.decisions(RUN, "globex")).isEmpty();
+  }
+
+  @Test
+  void anApprovalIsRecordedEvenWhenTheAgentDoesNotAnswer() throws Exception {
+    String run = "run_00000000000000aa";
+    agent.handler =
+        call -> {
+          if (call.method().equals("GET")) {
+            return FakeAgent.json(200, awaiting().replace(RUN, run));
+          }
+          throw new ApiException(HttpStatus.BAD_GATEWAY, "AGENT_UNAVAILABLE", "timed out");
+        };
+    long audited = store.auditCount("acme", "run.approve");
+    mvc.perform(
+            post("/api/v1/runs/" + run + "/approve")
+                .header("Authorization", priya())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action_hash\":\"" + HASH + "\"}"))
+        .andExpect(status().isBadGateway());
+    assertThat(store.decisions(run, "acme"))
+        .extracting(row -> row.get("outcome"))
+        .containsExactly("UNKNOWN");
+    assertThat(store.auditCount("acme", "run.approve")).isEqualTo(audited + 1);
   }
 
   @Test
