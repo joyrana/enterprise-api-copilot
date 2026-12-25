@@ -54,6 +54,7 @@ from ai.agent.contracts import (
     RunStatus,
     active_seconds,
     exclude_wait,
+    for_storage,
     start_segment,
 )
 from ai.agent.conversations import ConversationContext
@@ -154,7 +155,7 @@ class InMemoryCheckpointStore:
         self._states: dict[str, str] = {}
 
     def save(self, state: RunState) -> None:
-        self._states[state.run_id] = state.model_dump_json()
+        self._states[state.run_id] = for_storage(state).model_dump_json()
 
     def load(self, run_id: str) -> RunState | None:
         raw = self._states.get(run_id)
@@ -181,7 +182,7 @@ class FileCheckpointStore:
 
     def save(self, state: RunState) -> None:
         tmp = self._path(state.run_id).with_suffix(".tmp")
-        tmp.write_text(state.model_dump_json(), encoding="utf-8")
+        tmp.write_text(for_storage(state).model_dump_json(), encoding="utf-8")
         tmp.replace(self._path(state.run_id))
 
     def load(self, run_id: str) -> RunState | None:

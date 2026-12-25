@@ -1,7 +1,7 @@
 # Local development only. Secrets still come from the environment (.env via ./dev.sh).
 copilot:
   auth:
-    dev-token-enabled: true
+    dev-token-enabled: ${COPILOT_DEV_TOKEN_ENABLED:true}
 
 logging:
   level:

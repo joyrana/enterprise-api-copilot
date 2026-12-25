@@ -45,7 +45,17 @@ public record CopilotProperties(
               "alice:acme:developer,priya:acme:approver,vic:acme:viewer,root:acme:admin,"
                   + "gina:globex:developer")
           String devUsers,
-      String oidcIssuerUri) {}
+      String oidcIssuerUri) {
+
+    /**
+     * Whether users sign in with an external identity provider.
+     *
+     * @return true when an OIDC issuer is configured
+     */
+    public boolean usesOidc() {
+      return oidcIssuerUri != null && !oidcIssuerUri.isBlank();
+    }
+  }
 
   /**
    * Agent service connection.

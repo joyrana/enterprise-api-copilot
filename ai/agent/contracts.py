@@ -9,6 +9,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from skills.runtime.contracts import Principal, SkillResult
+from skills.runtime.redaction import REDACTED, redact, redact_text
 
 
 class Intent(StrEnum):
@@ -200,6 +201,30 @@ class RunState(BaseModel):
     started_at: float = 0.0
     paused_at: float | None = None
     elapsed_s: float = 0.0
+
+
+_WRITE_SKILLS = frozenset({"api.call.write", "api.call.delete"})
+
+
+def for_storage(state: RunState) -> RunState:
+    """The copy that is written to disk: credentials a user pasted are masked.
+
+    The running process keeps the original values (a token has to be inspected before it is
+    forgotten). The arguments of a pending write stay untouched, because the approval is bound
+    to their hash; the approver sees them redacted.
+    """
+    copy = state.model_copy(deep=True)
+    copy.query = redact_text(state.query)
+    copy.message = redact_text(state.message)
+    copy.prior_user_texts = [redact_text(t) for t in state.prior_user_texts]
+    copy.clarifications = [redact_text(t) for t in state.clarifications]
+    copy.events = [RunEvent(kind=e.kind, detail=redact(e.detail)) for e in state.events]
+    if copy.intent is not None and copy.intent.entities.jwt:
+        copy.intent.entities.jwt = REDACTED
+    for index, step in enumerate(copy.plan.steps if copy.plan else []):
+        if index < state.cursor or step.skill_id not in _WRITE_SKILLS:
+            step.arguments = redact(step.arguments)
+    return copy
 
 
 def start_segment(state: RunState) -> None:
