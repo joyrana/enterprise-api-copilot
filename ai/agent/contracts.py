@@ -85,6 +85,14 @@ class RunStatus(StrEnum):
     COMPLETED = "COMPLETED"
     REJECTED = "REJECTED"  # declined: unsupported, unauthorized or disabled
     FAILED = "FAILED"
+    # A write was sent but its result never arrived. Not final: an approver can resend the
+    # identical request (same idempotency key) or close the run after checking the upstream.
+    OUTCOME_UNKNOWN = "OUTCOME_UNKNOWN"
+
+    @property
+    def needs_decision(self) -> bool:
+        """An approver has to approve (or resend) or reject before the run can go on."""
+        return self in (RunStatus.AWAITING_APPROVAL, RunStatus.OUTCOME_UNKNOWN)
 
 
 class PendingApproval(BaseModel):

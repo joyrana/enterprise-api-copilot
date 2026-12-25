@@ -125,7 +125,8 @@ class LSAEmbedder:
             return np.zeros((len(texts), self.dimensions), dtype=np.float32)
         vectors = self._tfidf(texts) @ self._projection
         norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-        return np.divide(vectors, norms, out=np.zeros_like(vectors), where=norms > 0)
+        unit: np.ndarray = np.divide(vectors, norms, out=np.zeros_like(vectors), where=norms > 0)
+        return unit
 
 
 class BM25:

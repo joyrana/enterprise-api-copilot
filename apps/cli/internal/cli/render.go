@@ -252,7 +252,7 @@ func (a *app) renderApproval(run client.Run, p map[string]any) {
 		summary, hash, skill, env = pending.Summary, pending.ActionHash, pending.SkillID, pending.Environment
 	}
 	a.printf("%s in %s:\n  %s\n  action hash: %s\n", skill, env, summary, hash)
-	if run.Status == "AWAITING_APPROVAL" {
+	if run.Status == "AWAITING_APPROVAL" || run.Status == "OUTCOME_UNKNOWN" {
 		a.printf("An approver can run:  copilot runs approve %s   (or: copilot runs reject %s)\n", run.RunID, run.RunID)
 	}
 }

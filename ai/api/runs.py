@@ -294,7 +294,7 @@ class RunService:
         async with self._lock(run_id):
             state = self.get(run_id, approver.tenant_id)
             pending = state.pending_approval
-            if state.status is not RunStatus.AWAITING_APPROVAL or pending is None:
+            if not state.status.needs_decision or pending is None:
                 raise RunConflictError("run is not awaiting approval")
             if pending.action_hash != action_hash:
                 raise RunConflictError("action hash does not match the pending action")
@@ -321,7 +321,7 @@ class RunService:
         """
         async with self._lock(run_id):
             state = self.get(run_id, tenant_id)
-            if state.status is not RunStatus.AWAITING_APPROVAL:
+            if not state.status.needs_decision:
                 raise RunConflictError("run is not awaiting approval")
             resumed = await self.orchestrator.resume(run_id, approval_token=approval_token)
             if approver is not None:
@@ -332,15 +332,28 @@ class RunService:
     async def reject(self, run_id: str, approver: Principal, reason: str | None) -> RunState:
         async with self._lock(run_id):
             state = self.get(run_id, approver.tenant_id)
-            if state.status is not RunStatus.AWAITING_APPROVAL:
+            if not state.status.needs_decision:
                 raise RunConflictError("run is not awaiting approval")
             if self.approvals is not None:
                 try:
                     await self.approvals.check_approver(approver, state.environment)
                 except Exception as exc:
                     raise RunForbiddenError(str(exc)) from exc
-            state.status = RunStatus.REJECTED
-            state.message = "The pending action was rejected by an approver; nothing was executed."
+            if state.status is RunStatus.OUTCOME_UNKNOWN and state.pending_approval is not None:
+                step_id = state.pending_approval.step_id
+                await self.orchestrator.runtime.close_unknown_write(
+                    state.principal.tenant_id, state.idempotency_keys[step_id]
+                )
+                state.status = RunStatus.FAILED
+                state.message = (
+                    "Closed by an approver without resending. The earlier request may have been "
+                    "executed: the API is the only record of whether it was."
+                )
+            else:
+                state.status = RunStatus.REJECTED
+                state.message = (
+                    "The pending action was rejected by an approver; nothing was executed."
+                )
             state.pending_approval = None
             state.events.append(
                 RunEvent(

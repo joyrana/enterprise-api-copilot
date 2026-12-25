@@ -21,6 +21,7 @@ from ai.storage.sql_store import STATEMENTS
 SQL_DIR = Path(__file__).resolve().parents[2] / "ai" / "storage" / "sql"
 SQL = SQL_DIR / "V001__runtime.postgres.sql"
 SQL_V2 = SQL_DIR / "V002__conversations.postgres.sql"
+SQL_V3 = SQL_DIR / "V003__writes.postgres.sql"
 PGURL = os.environ.get("COPILOT_TEST_PGURL")
 pytestmark = [
     pytest.mark.integration,
@@ -64,11 +65,11 @@ def run(name: str, *params: object) -> list[str]:
 def schema() -> None:
     psql(
         "DROP TABLE IF EXISTS runtime_conversation_runs, runtime_conversations, runtime_runs, "
-        "runtime_used_approvals, runtime_idempotency;"
+        "runtime_used_approvals, runtime_idempotency, runtime_writes, runtime_schema_version;"
     )
     psql(SQL.read_text(encoding="utf-8"))
     psql(SQL_V2.read_text(encoding="utf-8"))
-    psql(SQL_V2.read_text(encoding="utf-8"))  # idempotent: the store re-applies it on start
+    psql(SQL_V3.read_text(encoding="utf-8"))
 
 
 def test_runs_statements() -> None:
@@ -116,3 +117,17 @@ def test_conversation_statements_are_tenant_scoped() -> None:
     assert run("conversation_runs", cid, "globex") == []
     with pytest.raises(AssertionError):
         run("create_conversation", "bogus", "acme", "alice", 1)  # CHECK constraint on the id
+
+
+def test_write_ledger_claims_a_key_once() -> None:
+    begin = ("acme", "k1", "a" * 64, "run_1")
+    run("begin_write", *begin, 200, 100)
+    run("begin_write", *begin, 300, 150)  # lease still held: refused
+    assert psql("SELECT lease_until FROM runtime_writes;") == ["200"]
+    run("begin_write", *begin, 400, 201)  # lease expired: claimed again
+    assert psql("SELECT lease_until, status FROM runtime_writes;") == ["400|IN_PROGRESS"]
+    run("finish_write", "UNKNOWN", 210, "acme", "k1")
+    assert run("write_status", "acme", "k1") == ["UNKNOWN"]
+    assert run("unresolved_write", "acme", "a" * 64, "k2") == ["k1|run_1|UNKNOWN"]
+    assert run("unresolved_write", "acme", "a" * 64, "k1") == []
+    run("save_run", "run_00000000000000ff", "acme", "OUTCOME_UNKNOWN", 1, 1, "{}")

@@ -86,8 +86,15 @@ audit log for the original `approval_id`.
 
 **`UPSTREAM_UNAVAILABLE` / runs `FAILED` after retries.** The gateway returned 502/503/504
 or was unreachable for all attempts (3, with backoff). Check the gateway health and the
-`X-Correlation-Id` in its logs. Retrying the run is safe: writes reuse the idempotency key
-and need a fresh approval.
+`X-Correlation-Id` in its logs. Read calls can simply be repeated. A **write** that may have
+been sent ends as `OUTCOME_UNKNOWN` instead (next entry).
+
+**`OUTCOME_UNKNOWN`.** A write was sent but its response never arrived (timeout, lost
+connection, 5xx). It may have been executed. Do not ask for it again: an identical request is
+refused until this run is resolved. Look up the `outcome_unknown` event's `correlation_id` at
+the gateway, then either approve the run again, which resends the identical request with the
+same idempotency key, or reject it to close it without resending. If the message says the API
+does not declare idempotency-key support, only resend after confirming nothing happened.
 
 **`DESTINATION_BLOCKED`.** The outbound allowlist rejected a host. Gateway hosts come only
 from `COPILOT_GATEWAY_<ENV>_*`; never widen the allowlist to make a model-chosen URL work.

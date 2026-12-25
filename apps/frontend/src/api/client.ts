@@ -11,7 +11,14 @@ import { readEventStream, type RunProgressEvent } from './sse.ts';
 export type { RunProgressEvent } from './sse.ts';
 
 export type RunStatus =
-  'RUNNING' | 'AWAITING_APPROVAL' | 'NEEDS_CLARIFICATION' | 'COMPLETED' | 'REJECTED' | 'FAILED';
+  | 'RUNNING'
+  | 'AWAITING_APPROVAL'
+  | 'NEEDS_CLARIFICATION'
+  | 'COMPLETED'
+  | 'REJECTED'
+  | 'FAILED'
+  /** A write was sent but its response was lost; an approver resends it or closes the run. */
+  | 'OUTCOME_UNKNOWN';
 
 export interface PendingApproval {
   step_id: string;
@@ -302,7 +309,12 @@ export function createClient(options: ClientOptions = {}) {
 
 export type PlatformClient = ReturnType<typeof createClient>;
 
+/** True when an approver has to approve (or resend) or reject. */
+export function needsDecision(run: Run): boolean {
+  return run.status === 'AWAITING_APPROVAL' || run.status === 'OUTCOME_UNKNOWN';
+}
+
 /** True when the run needs a human before it can continue. */
 export function needsAction(run: Run): boolean {
-  return run.status === 'AWAITING_APPROVAL' || run.status === 'NEEDS_CLARIFICATION';
+  return needsDecision(run) || run.status === 'NEEDS_CLARIFICATION';
 }

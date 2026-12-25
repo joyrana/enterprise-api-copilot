@@ -12,6 +12,7 @@ import {
   Workflow,
   XCircle,
 } from 'lucide-react';
+import { needsDecision } from '@/api/client';
 import { useGenUIActions } from './context';
 
 /**
@@ -406,9 +407,14 @@ export function ApprovalRequest({ data }: { data: Props }) {
   const { run, decide, busy, canDecide } = useGenUIActions();
   // The hash sent back always comes from the run's authoritative pending approval.
   const pending = run?.pending_approval;
-  const actionable = run?.status === 'AWAITING_APPROVAL' && pending;
+  const actionable = run && needsDecision(run) && pending;
+  const resend = run?.status === 'OUTCOME_UNKNOWN';
   return (
-    <Panel icon={<ShieldCheck className="w-4 h-4" />} title="Approval required" tone="warning">
+    <Panel
+      icon={<ShieldCheck className="w-4 h-4" />}
+      title={resend ? 'Outcome unknown' : 'Approval required'}
+      tone="warning"
+    >
       <p>{pending?.summary ?? asString(data.summary)}</p>
       <p className="font-mono text-xs break-all text-gray-400">
         action hash {pending?.action_hash ?? asString(data.action_hash)}
@@ -424,14 +430,15 @@ export function ApprovalRequest({ data }: { data: Props }) {
             disabled={busy}
             className="btn-primary px-3 py-1 flex items-center gap-1"
           >
-            <ShieldCheck className="w-4 h-4" /> Approve exactly this
+            <ShieldCheck className="w-4 h-4" />{' '}
+            {resend ? 'Resend the same request' : 'Approve exactly this'}
           </button>
           <button
             onClick={() => decide(false)}
             disabled={busy}
             className="px-3 py-1 rounded-lg border border-gray-700 flex items-center gap-1"
           >
-            <ShieldX className="w-4 h-4" /> Reject
+            <ShieldX className="w-4 h-4" /> {resend ? 'Close without resending' : 'Reject'}
           </button>
         </div>
       ) : (

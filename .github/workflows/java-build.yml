@@ -9,7 +9,6 @@ on:
       - 'tests/contract/**'
       - '.github/workflows/java-build.yml'
   pull_request:
-    branches: [main]
     paths:
       - 'apps/backend/**'
       - 'contracts/**'

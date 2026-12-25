@@ -6,6 +6,7 @@ import { GenUI } from '@/components/genui/GenUI';
 
 const STATUSES: RunStatus[] = [
   'AWAITING_APPROVAL',
+  'OUTCOME_UNKNOWN',
   'NEEDS_CLARIFICATION',
   'COMPLETED',
   'REJECTED',
@@ -19,6 +20,7 @@ const STATUS_COLOR: Record<RunStatus, string> = {
   COMPLETED: 'text-green-400',
   REJECTED: 'text-red-400',
   FAILED: 'text-red-400',
+  OUTCOME_UNKNOWN: 'text-orange-400',
 };
 
 type Load =
@@ -127,7 +129,7 @@ export function HistoryPage() {
             <option key={s} value={s}>
               {s === 'AWAITING_APPROVAL'
                 ? 'Awaiting approval (queue)'
-                : s.toLowerCase().replace('_', ' ')}
+                : s.toLowerCase().replaceAll('_', ' ')}
             </option>
           ))}
         </select>

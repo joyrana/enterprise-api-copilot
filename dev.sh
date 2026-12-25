@@ -103,8 +103,7 @@ start() {
 run_sandbox() { python_cmd 5678 sandbox --port 8090; }
 run_platform() { python_cmd 5679 ai.api platform --port 8080; }
 run_agent() {
-  # Platform and agent share COPILOT_STATE_DB; migrating it concurrently fails with
-  # "database is locked", so let the platform finish start-up first.
+  # Platform and agent share COPILOT_STATE_DB; let the platform create it first.
   case " $SERVICES " in
     *" platform "*)
       echo "waiting for platform to be healthy (shared state DB)"

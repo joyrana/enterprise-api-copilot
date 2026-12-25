@@ -173,6 +173,7 @@ class SafeHttpClient:
                             raise SkillError(
                                 SkillErrorCode.RESPONSE_TOO_LARGE,
                                 f"response exceeded {self._policy.max_response_bytes} bytes",
+                                maybe_executed=True,
                             )
                         chunks.append(chunk)
                     raw = b"".join(chunks)
@@ -182,10 +183,20 @@ class SafeHttpClient:
                         for k, v in response.headers.items()
                         if k.lower() in RESPONSE_HEADER_ALLOWLIST
                     }
-        except httpx.TimeoutException as exc:
-            raise SkillError(SkillErrorCode.TIMEOUT, "upstream request timed out") from exc
-        except httpx.TransportError as exc:
+        except (httpx.ConnectTimeout, httpx.PoolTimeout) as exc:  # nothing was sent
+            raise SkillError(SkillErrorCode.TIMEOUT, "upstream connection timed out") from exc
+        except httpx.ConnectError as exc:  # nothing was sent
             raise SkillError(SkillErrorCode.UPSTREAM_UNAVAILABLE, "upstream unreachable") from exc
+        except httpx.TimeoutException as exc:
+            raise SkillError(
+                SkillErrorCode.TIMEOUT, "upstream request timed out", maybe_executed=True
+            ) from exc
+        except httpx.TransportError as exc:
+            raise SkillError(
+                SkillErrorCode.UPSTREAM_UNAVAILABLE,
+                "upstream connection was lost",
+                maybe_executed=True,
+            ) from exc
 
         body: Any
         if "json" in resp_headers.get("content-type", ""):
