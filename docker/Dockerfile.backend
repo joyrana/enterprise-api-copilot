@@ -20,7 +20,7 @@ RUN mvn -B clean package -DskipTests -Dspotless.check.skip=true -Dcheckstyle.ski
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 2: Runtime (distroless for minimal attack surface)
 # ─────────────────────────────────────────────────────────────────────────────
-FROM gcr.io/distroless/java21-debian12 AS runtime
+FROM gcr.io/distroless/java21-debian13 AS runtime
 
 LABEL org.opencontainers.image.title="Enterprise API Copilot Backend"
 LABEL org.opencontainers.image.description="Spring Boot backend for Enterprise API Copilot"

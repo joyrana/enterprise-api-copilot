@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   live:
-    runs-on: macos-14 # Apple Silicon (arm64); mlx needs it
+    runs-on: macos-15 # Apple Silicon (arm64); mlx needs it
     timeout-minutes: 90
     env:
       MODEL: ${{ inputs.model || 'mlx-community/Qwen3-4B-Instruct-2507-4bit' }}
