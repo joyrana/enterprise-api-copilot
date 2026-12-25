@@ -61,6 +61,17 @@ func newFake() (*fakePlatform, *httptest.Server) {
 			"summary": "Refund a payment q=" + r.URL.Query().Get("q"), "scopes": []string{"refunds:write"}, "score": 0.03, "rank": 1,
 		}}})
 	}))
+	mux.HandleFunc("/api/v1/api-specs/billing", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.Method == http.MethodDelete {
+			writeJSON(w, 200, map[string]any{"api_id": "billing", "removed": true})
+			return
+		}
+		published := r.URL.Query().Get("dry_run") != "true"
+		writeJSON(w, 200, map[string]any{"api_id": "billing", "title": "Billing", "version": body["document"], "operations": 2,
+			"revision": 3, "published": published, "warnings": []string{"check this"}})
+	}))
 	mux.HandleFunc("/api/v1/runs", authed(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			var body map[string]string
@@ -159,6 +170,31 @@ func TestLoginWithDevUserAndTokenStdin(t *testing.T) {
 	}
 	if code, out, _ := run(t, srv, cfg, "", "logout"); code != ExitOK || !strings.Contains(out, "Logged out") {
 		t.Fatal("logout failed")
+	}
+}
+
+func TestSpecsPublishCheckAndRemove(t *testing.T) {
+	_, srv, cfg := setup(t)
+	run(t, srv, cfg, "", "login", "--user", "alice")
+	file := filepath.Join(t.TempDir(), "billing.yaml")
+	if err := os.WriteFile(file, []byte("v9"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := run(t, srv, cfg, "", "specs", "publish", "billing", file)
+	if code != ExitOK || !strings.Contains(out, "(Billing v9, 2 operations) published as revision 3") || !strings.Contains(out, "warning: check this") {
+		t.Fatalf("publish: %d %q", code, out)
+	}
+	if code, out, _ = run(t, srv, cfg, "", "specs", "publish", "billing", file, "--check"); code != ExitOK || !strings.Contains(out, "can be published") {
+		t.Fatalf("check: %d %q", code, out)
+	}
+	if code, _, stderr := run(t, srv, cfg, "n\n", "specs", "remove", "billing"); code != ExitError || !strings.Contains(stderr, "nothing was changed") {
+		t.Fatalf("remove was not confirmed: %d %q", code, stderr)
+	}
+	if code, out, _ = run(t, srv, cfg, "", "specs", "remove", "billing", "--yes"); code != ExitOK || !strings.Contains(out, "billing removed") {
+		t.Fatalf("remove: %d %q", code, out)
+	}
+	if code, _, _ = run(t, srv, cfg, "", "specs", "publish", "billing", file+".missing"); code != ExitError {
+		t.Fatalf("missing file: %d", code)
 	}
 }
 

@@ -211,7 +211,7 @@ def request_brief(state: RunState) -> str:
     entities = state.intent.entities if state.intent else None
     ent = (
         entities.model_dump(
-            exclude={"jwt", "environment"}, exclude_none=True, exclude_defaults=True
+            exclude={"jwt", "environment", "named"}, exclude_none=True, exclude_defaults=True
         )
         if entities
         else {}

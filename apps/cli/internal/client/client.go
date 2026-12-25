@@ -277,3 +277,48 @@ func (c *Client) Reject(ctx context.Context, runID, reason string) (Run, error) 
 	}
 	return r, c.do(ctx, http.MethodPost, "/api/v1/runs/"+url.PathEscape(runID)+"/reject", nil, body, &r)
 }
+
+func specPath(apiID string) string { return "/api/v1/api-specs/" + url.PathEscape(apiID) }
+
+// ListSpecs lists the API descriptions the tenant can use.
+func (c *Client) ListSpecs(ctx context.Context) ([]APISpec, error) {
+	var out struct {
+		Specs []APISpec `json:"specs"`
+	}
+	err := c.do(ctx, http.MethodGet, "/api/v1/api-specs", nil, nil, &out)
+	return out.Specs, err
+}
+
+type specRevisions struct {
+	Revisions []APISpec `json:"revisions"`
+}
+
+// SpecRevisions lists every revision of an API description, newest first.
+func (c *Client) SpecRevisions(ctx context.Context, apiID string) ([]APISpec, error) {
+	var out specRevisions
+	err := c.do(ctx, http.MethodGet, specPath(apiID), nil, nil, &out)
+	return out.Revisions, err
+}
+
+// PublishSpec publishes an OpenAPI document; with check it only validates it.
+func (c *Client) PublishSpec(ctx context.Context, apiID, document string, check bool) (SpecReport, error) {
+	var query url.Values
+	if check {
+		query = url.Values{"dry_run": {"true"}}
+	}
+	var r SpecReport
+	err := c.do(ctx, http.MethodPut, specPath(apiID), query, map[string]string{"document": document}, &r)
+	return r, err
+}
+
+// RestoreSpec makes an earlier revision the active one.
+func (c *Client) RestoreSpec(ctx context.Context, apiID string, revision int) ([]APISpec, error) {
+	var out specRevisions
+	err := c.do(ctx, http.MethodPost, specPath(apiID)+"/restore", nil, map[string]int{"revision": revision}, &out)
+	return out.Revisions, err
+}
+
+// RemoveSpec withdraws an API. Its revisions can be restored.
+func (c *Client) RemoveSpec(ctx context.Context, apiID string) error {
+	return c.do(ctx, http.MethodDelete, specPath(apiID), nil, nil, nil)
+}

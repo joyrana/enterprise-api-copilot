@@ -128,6 +128,33 @@ STATEMENTS: dict[str, str] = {
         "SELECT run_id FROM runtime_conversation_runs "
         "WHERE conversation_id = ? AND tenant_id = ? ORDER BY added_at, run_id"
     ),
+    "spec_changes": "SELECT changes FROM runtime_api_spec_changes WHERE id = 1",
+    "bump_specs": "UPDATE runtime_api_spec_changes SET changes = changes + 1 WHERE id = 1",
+    "active_specs": (
+        "SELECT tenant_id, api_id, revision, title, api_version, operations, content_hash, "
+        "active, created_by, created_at FROM runtime_api_specs WHERE active = 1 "
+        "ORDER BY tenant_id, api_id"
+    ),
+    "spec_revisions": (
+        "SELECT tenant_id, api_id, revision, title, api_version, operations, content_hash, "
+        "active, created_by, created_at FROM runtime_api_specs "
+        "WHERE tenant_id = ? AND api_id = ? ORDER BY revision DESC"
+    ),
+    "spec_document": (
+        "SELECT document FROM runtime_api_specs WHERE tenant_id = ? AND api_id = ? AND revision = ?"
+    ),
+    "deactivate_spec": (
+        "UPDATE runtime_api_specs SET active = 0 WHERE tenant_id = ? AND api_id = ? AND active = 1"
+    ),
+    "activate_spec": (
+        "UPDATE runtime_api_specs SET active = 1 "
+        "WHERE tenant_id = ? AND api_id = ? AND revision = ?"
+    ),
+    "add_spec": (
+        "INSERT INTO runtime_api_specs (tenant_id, api_id, revision, title, api_version, "
+        "operations, content_hash, document, active, created_by, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)"
+    ),
     "purge_approvals": "DELETE FROM runtime_used_approvals WHERE expires_at < ?",
     "consume_approval": (
         "INSERT INTO runtime_used_approvals (approval_id, expires_at, used_at) VALUES (?, ?, ?) "
@@ -202,6 +229,37 @@ PURGES = (
     "purge_idempotency",
     "purge_writes",
 )
+
+
+@dataclass(frozen=True)
+class SpecRecord:
+    """One published revision of an API description (without the document)."""
+
+    tenant_id: str
+    api_id: str
+    revision: int
+    title: str
+    api_version: str
+    operations: int
+    content_hash: str
+    active: bool
+    created_by: str
+    created_at: float
+
+    @classmethod
+    def of(cls, row: tuple[Any, ...]) -> SpecRecord:
+        return cls(
+            tenant_id=row[0],
+            api_id=row[1],
+            revision=row[2],
+            title=row[3],
+            api_version=row[4],
+            operations=row[5],
+            content_hash=row[6],
+            active=bool(row[7]),
+            created_by=row[8],
+            created_at=row[9],
+        )
 
 
 @dataclass(frozen=True)
@@ -456,6 +514,74 @@ class SqlRuntimeStore:
         else:
             rows = self._query(STATEMENTS["list_audit_run"], (tenant_id, run_id, before, limit))
         return [AuditEvent.model_validate_json(r[0]) for r in rows]
+
+    # ── API descriptions ─────────────────────────────────────────────────────
+    def spec_changes(self) -> int:
+        """Grows with every change, so a process can tell cheaply whether to reload."""
+        return int(self._query(STATEMENTS["spec_changes"], ())[0][0])
+
+    def active_specs(self) -> list[SpecRecord]:
+        return [SpecRecord.of(r) for r in self._query(STATEMENTS["active_specs"], ())]
+
+    def spec_revisions(self, tenant_id: str, api_id: str) -> list[SpecRecord]:
+        rows = self._query(STATEMENTS["spec_revisions"], (tenant_id, api_id))
+        return [SpecRecord.of(r) for r in rows]
+
+    def spec_document(self, tenant_id: str, api_id: str, revision: int) -> str | None:
+        rows = self._query(STATEMENTS["spec_document"], (tenant_id, api_id, revision))
+        return str(rows[0][0]) if rows else None
+
+    def publish_spec(
+        self,
+        tenant_id: str,
+        api_id: str,
+        *,
+        title: str,
+        api_version: str,
+        operations: int,
+        content_hash: str,
+        document: str,
+        created_by: str,
+    ) -> int:
+        """Store a new revision and make it the active one; returns its number."""
+        q = self._dialect.q
+        with self._tx() as cur:
+            cur.execute(q(STATEMENTS["bump_specs"]))  # row lock: one publisher at a time
+            cur.execute(q(STATEMENTS["spec_revisions"]), (tenant_id, api_id))
+            newest = cur.fetchone()
+            revision = int(newest[2]) + 1 if newest else 1
+            cur.execute(q(STATEMENTS["deactivate_spec"]), (tenant_id, api_id))
+            cur.execute(
+                q(STATEMENTS["add_spec"]),
+                (
+                    tenant_id,
+                    api_id,
+                    revision,
+                    title,
+                    api_version,
+                    operations,
+                    content_hash,
+                    document,
+                    created_by,
+                    self._clock(),
+                ),
+            )
+        return revision
+
+    def activate_spec(self, tenant_id: str, api_id: str, revision: int | None) -> bool:
+        """Make ``revision`` the active one, or none of them (``None`` removes the API)."""
+        q = self._dialect.q
+        with self._tx() as cur:
+            cur.execute(q(STATEMENTS["bump_specs"]))
+            if revision is not None:
+                cur.execute(q(STATEMENTS["spec_document"]), (tenant_id, api_id, revision))
+                if cur.fetchone() is None:
+                    return False
+            cur.execute(q(STATEMENTS["deactivate_spec"]), (tenant_id, api_id))
+            changed = bool(cur.rowcount)
+            if revision is not None:
+                cur.execute(q(STATEMENTS["activate_spec"]), (tenant_id, api_id, revision))
+            return changed or revision is not None
 
     # ── ConversationStore ────────────────────────────────────────────────────
     def create_conversation(self, tenant_id: str, subject: str) -> Conversation:

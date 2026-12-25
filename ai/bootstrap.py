@@ -13,6 +13,13 @@ Configuration is read from environment variables (see ``.env.example``):
                              required unless mode is local/test
 ``COPILOT_ALLOW_SELF_APPROVAL`` ``true`` lets a requester approve their own write (not a
                              delete); default false
+``COPILOT_API_PATHS``        JSON object: tenant (or ``*``) -> gateway path prefixes that it may
+                             publish APIs for, e.g. ``{"acme": ["/billing/"]}``. Without an
+                             entry a tenant cannot publish; in local/test mode every path is open
+``COPILOT_SPECS_DIR``        OpenAPI files (``*.yaml``) that every tenant sees. Default: the
+                             bundled synthetic APIs in local/test mode, otherwise none
+``COPILOT_DOCS_DIR``         Markdown for ``docs.search``: ``public/`` for everybody and
+                             ``tenants/<tenant>/``. Same default
 ``COPILOT_STATE_DB``         durable runs, single-use approvals and idempotency: a
                              ``postgresql://`` URL, or a SQLite path for a single process
                              (in-memory when unset)
@@ -31,6 +38,7 @@ they stay deterministic; ``Settings.from_env()`` defaults to the local mlx-lm se
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 from collections.abc import Mapping
@@ -89,6 +97,8 @@ class Settings(BaseModel):
     # keeps the hashing/plain baseline: its ablation was inconclusive.
     docs_embedder: str = "lsa"  # lsa | hashing
     docs_analyzer: str = "stem"  # stem | plain
+    # Tenant ("*": any other) -> gateway path prefixes it may publish API descriptions for.
+    api_paths: dict[str, list[str]] = Field(default_factory=lambda: {"*": ["/"]})
     public_docs_dir: Path | None = SANDBOX_DIR / "docs" / "public"
     tenant_docs_dir: Path | None = SANDBOX_DIR / "docs" / "tenants"
     # Durable runs/approvals/idempotency: a SQLite path or postgresql:// URL; None = in-memory.
@@ -131,8 +141,19 @@ class Settings(BaseModel):
             if env.get(f"{prefix}INSECURE_LOCAL", "").lower() == "true":
                 insecure.add(name)
         key = env.get("COPILOT_APPROVAL_KEY")
+        mode = env.get("COPILOT_RUNTIME_MODE", "local")
+        bundled = mode in {"local", "test"}
+        specs_dir = env.get("COPILOT_SPECS_DIR") or (str(SANDBOX_DIR / "specs") if bundled else "")
+        docs_dir = env.get("COPILOT_DOCS_DIR") or (str(SANDBOX_DIR / "docs") if bundled else "")
+        for directory in filter(None, (specs_dir, docs_dir)):
+            if not Path(directory).is_dir():
+                raise ValueError(f"{directory} is not a directory")
         return cls(
-            runtime_mode=env.get("COPILOT_RUNTIME_MODE", "local"),
+            runtime_mode=mode,
+            spec_paths=sorted(Path(specs_dir).glob("*.yaml")) if specs_dir else [],
+            public_docs_dir=Path(docs_dir) / "public" if docs_dir else None,
+            tenant_docs_dir=Path(docs_dir) / "tenants" if docs_dir else None,
+            api_paths=_api_paths(env.get("COPILOT_API_PATHS", ""), {"*": ["/"]} if bundled else {}),
             approval_key=SecretStr(key) if key else None,
             environments=environments,
             write_environments=split("COPILOT_WRITE_ENVIRONMENTS", "sandbox"),
@@ -150,6 +171,26 @@ class Settings(BaseModel):
             llm_concurrency=int(env.get("COPILOT_LLM_CONCURRENCY") or 1),
             llm_queue_max=int(env.get("COPILOT_LLM_QUEUE_MAX") or 8),
         )
+
+
+def _api_paths(raw: str, default: dict[str, list[str]]) -> dict[str, list[str]]:
+    if not raw.strip():
+        return default
+    try:
+        value = json.loads(raw)
+        ok = isinstance(value, dict) and all(
+            isinstance(paths, list)
+            and all(isinstance(p, str) and p[:1] == "/" and p[-1:] == "/" for p in paths)
+            for paths in value.values()
+        )
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(
+            'COPILOT_API_PATHS must be JSON such as {"acme": ["/billing/"]}; '
+            "every prefix starts and ends with '/'"
+        )
+    return {str(k): list(v) for k, v in value.items()}
 
 
 @dataclass
@@ -238,7 +279,8 @@ def build_services(
     catalog = ApiCatalog(embedder)
     for path in settings.spec_paths:
         catalog.register(
-            load_spec(path.read_text(encoding="utf-8"), api_id=path.stem), tenant_id=PUBLIC_TENANT
+            load_spec(path.read_text(encoding="utf-8"), api_id=path.stem),
+            demo=path.resolve().is_relative_to(SANDBOX_DIR),
         )
 
     if embedder is not None:

@@ -26,8 +26,9 @@ from ai.agent.orchestrator import CheckpointStore, InMemoryCheckpointStore, Orch
 from ai.api.audit import list_audit
 from ai.api.auth import TokenAuthority
 from ai.api.catalog import CatalogApi
-from ai.api.http import ApiProblemError, endpoint, json, parse_body
+from ai.api.http import ApiProblemError, endpoint, json, parse_body, require_principal
 from ai.api.runs import RunService, RunView
+from ai.api.specs import SpecRegistry, combined_lifespan, spec_routes
 from ai.api.sse import stream_run
 from ai.bootstrap import Services
 from skills.runtime.approval_service import ApprovalService
@@ -110,8 +111,13 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
         max_ttl_s=config.token_ttl_s,
     )
     orchestrator = Orchestrator(
-        services.runtime, llm=services.llm, checkpoints=store, telemetry=services.telemetry
+        services.runtime,
+        llm=services.llm,
+        checkpoints=store,
+        telemetry=services.telemetry,
+        catalog=services.catalog,
     )
+    specs = SpecRegistry(services)
     approvals = ApprovalService(services.approval_signer, services.policy)
     runs = RunService(orchestrator, store, approvals, policy=services.policy)
 
@@ -279,15 +285,13 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
                 methods=["GET"],
             ),
             Route("/api/v1/runs/{run_id}/reject", endpoint(reject, **secured), methods=["POST"]),
+            *spec_routes(services, specs, authority, "/api/v1"),
         ],
-        lifespan=runs.lifespan,
+        lifespan=lambda _: combined_lifespan(runs, specs),
     )
     app.state.authority = authority
     app.state.runs = runs
     return app
 
 
-def assert_principal(principal: Principal | None) -> Principal:
-    if principal is None:  # endpoint() guarantees this for secured routes
-        raise ApiProblemError(401, "UNAUTHENTICATED", "authentication required")
-    return principal
+assert_principal = require_principal

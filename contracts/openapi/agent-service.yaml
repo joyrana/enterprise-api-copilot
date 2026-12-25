@@ -37,6 +37,93 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Readiness"}
         "503": {$ref: "#/components/responses/Readiness"}
+  /internal/v1/api-specs:
+    get:
+      operationId: agentListApiSpecs
+      description: API descriptions the caller's tenant can use, its own and the shared ones.
+      responses:
+        "200":
+          description: API descriptions
+          content:
+            application/json:
+              schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /internal/v1/api-specs/{apiId}:
+    get:
+      operationId: agentGetApiSpec
+      description: Every revision of one of the tenant's own API descriptions, newest first.
+      parameters:
+        - {name: apiId, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}}
+      responses:
+        "200":
+          description: Revisions
+          content:
+            application/json:
+              schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecRevisions"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      operationId: agentPublishApiSpec
+      description: >-
+        Publishes an OpenAPI 3 document as a new revision. Needs `apis:manage`. The tenant may
+        only describe gateway paths it was given. Publishing the active document again changes
+        nothing. `dry_run=true` only checks. Problems are listed in the error message.
+      parameters:
+        - {name: apiId, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}}
+        - {name: dry_run, in: query, schema: {type: boolean, default: false}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecPublish"}
+      responses:
+        "200":
+          description: Published, or checked
+          content:
+            application/json:
+              schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecReport"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "411": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: agentRemoveApiSpec
+      description: Withdraws the API. Its revisions stay and can be restored. Needs `apis:manage`.
+      parameters:
+        - {name: apiId, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}}
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecRemoved"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /internal/v1/api-specs/{apiId}/restore:
+    post:
+      operationId: agentRestoreApiSpec
+      description: Makes an earlier revision the active one. Needs `apis:manage`.
+      parameters:
+        - {name: apiId, in: path, required: true, schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$"}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecRestore"}
+      responses:
+        "200":
+          description: Revisions
+          content:
+            application/json:
+              schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecRevisions"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /internal/v1/audit:
     get:
       operationId: agentListAudit

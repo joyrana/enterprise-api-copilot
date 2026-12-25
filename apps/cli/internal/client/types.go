@@ -140,3 +140,28 @@ type AuthConfig struct {
 	Scopes       string   `json:"scopes"`
 	Environments []string `json:"environments"`
 }
+
+// APISpec is one revision of an API description, or a shared one (no revision).
+type APISpec struct {
+	APIID      string `json:"api_id"`
+	Title      string `json:"title"`
+	Version    string `json:"version"`
+	Operations int    `json:"operations"`
+	Scope      string `json:"scope"`
+	Revision   int    `json:"revision,omitempty"`
+	Active     bool   `json:"active,omitempty"`
+	SHA256     string `json:"sha256,omitempty"`
+	CreatedBy  string `json:"created_by,omitempty"`
+	CreatedAt  string `json:"created_at,omitempty"`
+}
+
+// SpecReport is the result of publishing or checking an API description.
+type SpecReport struct {
+	APIID      string   `json:"api_id"`
+	Title      string   `json:"title"`
+	Version    string   `json:"version"`
+	Operations int      `json:"operations"`
+	Revision   int      `json:"revision"`
+	Published  bool     `json:"published"`
+	Warnings   []string `json:"warnings"`
+}

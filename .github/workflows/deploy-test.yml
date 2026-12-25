@@ -72,7 +72,7 @@ jobs:
           helm install demo deployment/helm/enterprise-api-copilot --wait --timeout 5m \
             --set image.registry=ci,image.tag=test,existingSecret=copilot-keys \
             --set database.host=postgres,database.sslmode=disable,auth.local=true \
-            --set writeEnvironments='{sandbox}' \
+            --set writeEnvironments='{sandbox}' --set-json 'apiPaths={"*":["/ledger/"]}' \
             --set sandbox.enabled=true,sandbox.clientSecret="$SANDBOX_CLIENT_SECRET"
       - name: One approved write through Kubernetes
         run: |

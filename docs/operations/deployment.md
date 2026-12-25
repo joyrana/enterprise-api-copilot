@@ -40,6 +40,7 @@ It runs the agent in production mode on PostgreSQL, with synthetic APIs and deve
    auth: { issuer: "https://idp.example.com/realms/copilot", rolesClaim: realm_access.roles }
    environments: [staging, production]
    writeEnvironments: [staging]
+   apiPaths: { acme: ["/billing/"] } # who may publish which APIs, see onboarding-apis.md
    defaultEnvironment: staging
    agent:
      env:

@@ -73,3 +73,15 @@ events = urllib.request.Request(  # noqa: S310
 )
 with urllib.request.urlopen(events, timeout=30) as stream:  # noqa: S310
     check("event: status" in stream.read().decode(), "events are streamed")
+
+document = {
+    "openapi": "3.1.0",
+    "info": {"title": "Ledger API", "version": "1"},
+    "paths": {"/ledger/entries": {"get": {"operationId": "listEntries", "responses": {}}}},
+}
+root, gina = login("root"), login("gina")
+status, report, _ = call(
+    "PUT", "/api/v1/api-specs/ledger", root, {"document": json.dumps(document)}
+)
+check(status == 200 and report["revision"] >= 1, "an API is published", report)
+check(call("GET", "/api/v1/apis/listEntries", gina)[0] == 404, "another tenant cannot see it")

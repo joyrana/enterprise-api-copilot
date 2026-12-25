@@ -236,6 +236,8 @@ Configuration uses environment variables (12-factor). Copy [`.env.example`](.env
 |---|---|---|
 | `COPILOT_RUNTIME_MODE` | `local`, `test` or a deployed mode. Dev-only components refuse to run outside `local`/`test` | `local` |
 | `COPILOT_ENVIRONMENTS` / `COPILOT_WRITE_ENVIRONMENTS` | Environments the copilot may target / may write to | `sandbox` / `sandbox` |
+| `COPILOT_API_PATHS` | JSON: tenant (or `*`) to the gateway path prefixes it may publish APIs for ([guide](docs/operations/onboarding-apis.md)) | every path in local mode, otherwise none |
+| `COPILOT_SPECS_DIR` / `COPILOT_DOCS_DIR` | OpenAPI files and documentation every tenant sees | the synthetic ones in local mode, otherwise none |
 | `COPILOT_APPROVAL_KEY` | HMAC key for approval tokens (≥32 random bytes) | random per process |
 | `COPILOT_PLATFORM_TOKEN_KEY` / `COPILOT_SERVICE_TOKEN_KEY` | Signing keys for user and service-to-service tokens. Set them, or tokens stop working when the process restarts | random per process (local mode only) |
 | `COPILOT_STATE_DB` | SQLite path for durable runs, approvals and idempotency (required by the agent service) | unset = in-memory |

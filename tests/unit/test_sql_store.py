@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from ai.agent.contracts import RunEvent, RunState, RunStatus
@@ -224,3 +225,33 @@ async def test_runs_are_listed_per_requester(open_store: OpenStore) -> None:
     store.save(_run(2, bob, RunStatus.FAILED))
     assert [r.query for r in store.list_runs("acme", requested_by="bob")] == ["q2"]
     assert store.list_runs("acme", requested_by="bob", status="COMPLETED") == []
+
+
+def test_api_descriptions_keep_revisions_and_one_active(open_store: OpenStore) -> None:
+    stores = [open_store(), open_store()]
+    before = stores[0].spec_changes()
+
+    def publish(i: int) -> int:
+        return stores[i % 2].publish_spec(
+            "acme",
+            "billing",
+            title="Billing",
+            api_version="1",
+            operations=1,
+            content_hash=f"{i:064d}",
+            document=f"document {i}",
+            created_by="root",
+        )
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sorted(pool.map(publish, range(8))) == list(range(1, 9))
+    store = stores[0]
+    assert store.spec_changes() > before
+    assert [r.revision for r in store.active_specs() if r.tenant_id == "acme"] == [8]
+    assert store.activate_spec("acme", "billing", 3)
+    assert not store.activate_spec("acme", "billing", 99)
+    assert [r.revision for r in store.spec_revisions("acme", "billing") if r.active] == [3]
+    assert store.spec_document("globex", "billing", 3) is None
+    assert store.activate_spec("acme", "billing", None)
+    assert not store.activate_spec("acme", "billing", None)
+    assert store.active_specs() == []

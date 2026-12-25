@@ -75,4 +75,18 @@ public final class Requests {
    * @param message the user's answer
    */
   public record Clarify(@NotBlank @Size(min = 1, max = 4000) String message) {}
+
+  /**
+   * {@code ApiSpecPublish}.
+   *
+   * @param document an OpenAPI 3 document as YAML or JSON
+   */
+  public record ApiSpecPublish(@NotBlank @Size(max = 2_000_000) String document) {}
+
+  /**
+   * {@code ApiSpecRestore}.
+   *
+   * @param revision the revision to make active
+   */
+  public record ApiSpecRestore(@jakarta.validation.constraints.Min(1) int revision) {}
 }

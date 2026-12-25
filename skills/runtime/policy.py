@@ -30,6 +30,7 @@ API_INVOKE_DELETE = "api:invoke:delete"
 APPROVAL_GRANT = "approval:grant"
 RUNS_READ_ALL = "runs:read:all"  # colleagues' runs in the same tenant; own runs need nothing
 AUDIT_READ = "audit:read"
+APIS_MANAGE = "apis:manage"  # publish, restore and remove the tenant's API descriptions
 
 ALL_PERMISSIONS = frozenset(
     {
@@ -43,6 +44,7 @@ ALL_PERMISSIONS = frozenset(
         APPROVAL_GRANT,
         RUNS_READ_ALL,
         AUDIT_READ,
+        APIS_MANAGE,
     }
 )
 

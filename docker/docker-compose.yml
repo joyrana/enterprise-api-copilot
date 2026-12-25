@@ -56,6 +56,10 @@ services:
     environment: &agent-env
       COPILOT_RUNTIME_MODE: production
       COPILOT_POLICY_FILE: deployment/policy/default.yaml
+      # The bundled synthetic APIs; every tenant may publish anywhere on the sandbox gateway.
+      COPILOT_SPECS_DIR: sandbox/specs
+      COPILOT_DOCS_DIR: sandbox/docs
+      COPILOT_API_PATHS: '{"*": ["/"]}'
       COPILOT_STATE_DB: postgresql://${POSTGRES_USER:-api_copilot}:${POSTGRES_PASSWORD:-dev-only-postgres-password}@postgres:5432/${POSTGRES_DB:-api_copilot}
       COPILOT_SERVICE_TOKEN_KEY: ${COPILOT_SERVICE_TOKEN_KEY:?run ./setup.sh or set it in .env}
       COPILOT_APPROVAL_KEY: ${COPILOT_APPROVAL_KEY:?run ./setup.sh or set it in .env}

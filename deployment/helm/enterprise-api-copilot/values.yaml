@@ -39,6 +39,10 @@ environments: [sandbox]
 writeEnvironments: []
 defaultEnvironment: sandbox
 
+# Gateway path prefixes each tenant may publish API descriptions for; "*" is any other tenant.
+# Empty: nobody can publish. Example: { acme: ["/billing/"], globex: ["/ledger/"] }
+apiPaths: {}
+
 agent:
   replicas: 2
   # Role -> permissions (ADR-0013). Empty: the policy shipped in the image.
