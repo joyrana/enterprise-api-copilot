@@ -14,6 +14,7 @@ import io.enterprise.copilot.infrastructure.adapter.inbound.rest.dto.Requests;
 import io.enterprise.copilot.infrastructure.adapter.outbound.persistence.PlatformStore;
 import io.enterprise.copilot.infrastructure.config.CopilotProperties;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -245,13 +246,16 @@ public class RunController {
    * @param jwt the verified token
    * @param runId the run id
    * @param lastEventId where to resume from
+   * @param response written to directly: the stream Spring passes to the body does not hand small
+   *     writes on when it is flushed, so events would arrive only at the end of the run
    * @return the event stream; 404 (JSON) for a missing or foreign run
    */
   @GetMapping("/runs/{runId}/events")
   public ResponseEntity<StreamingResponseBody> events(
       @AuthenticationPrincipal Jwt jwt,
       @PathVariable String runId,
-      @RequestHeader(name = "Last-Event-ID", required = false) String lastEventId) {
+      @RequestHeader(name = "Last-Event-ID", required = false) String lastEventId,
+      HttpServletResponse response) {
     Caller caller = Caller.of(jwt);
     AgentSupport.relay(fetch(runId, caller)); // 404 before any bytes are sent
     String path = "/internal/v1/runs/" + safe(runId) + "/events";
@@ -259,7 +263,7 @@ public class RunController {
         .contentType(MediaType.TEXT_EVENT_STREAM)
         .header("Cache-Control", "no-cache")
         .header("X-Accel-Buffering", "no")
-        .body(out -> agent.stream(path, caller, lastEventId, out));
+        .body(out -> agent.stream(path, caller, lastEventId, response.getOutputStream()));
   }
 
   private AgentGateway.Response fetch(String runId, Caller caller) {
