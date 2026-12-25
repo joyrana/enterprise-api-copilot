@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 )
 
 // DefaultBackendURL is the local platform API.
@@ -29,6 +30,11 @@ type Config struct {
 	BackendURL string `json:"backend_url,omitempty"`
 	Token      string `json:"token,omitempty"`
 	Subject    string `json:"subject,omitempty"`
+	// Single sign-on: what it takes to renew Token without asking the user again.
+	RefreshToken string    `json:"refresh_token,omitempty"`
+	ExpiresAt    time.Time `json:"expires_at,omitzero"`
+	Issuer       string    `json:"issuer,omitempty"`
+	ClientID     string    `json:"client_id,omitempty"`
 }
 
 // DefaultPath returns the config file location.
@@ -69,7 +75,7 @@ func Load(path string) (Config, error) {
 		cfg.BackendURL = v
 	}
 	if v := os.Getenv("COPILOT_TOKEN"); v != "" {
-		cfg.Token = v
+		cfg.Token, cfg.RefreshToken = v, ""
 	}
 	if cfg.BackendURL == "" {
 		cfg.BackendURL = DefaultBackendURL
@@ -82,7 +88,8 @@ func Save(path string, cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
-	raw, err := json.MarshalIndent(cfg, "", "  ")
+	// Tokens are stored on purpose: 0600 file in a 0700 directory, refused if others can read it.
+	raw, err := json.MarshalIndent(cfg, "", "  ") //nolint:gosec // G117: see above
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}

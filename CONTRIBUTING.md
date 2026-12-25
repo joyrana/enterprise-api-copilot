@@ -45,7 +45,7 @@ By participating in this project, you agree to abide by our [Code of Conduct](CO
 | Tool | Minimum Version |
 |------|----------------|
 | Java | 21 |
-| Go | 1.22 |
+| Go | 1.24 |
 | Node.js | 20 |
 | Python | 3.12 |
 | Docker | 24+ |

@@ -139,7 +139,9 @@ def _postgres(tmp: Path) -> Iterator[tuple[str, str, str]]:
 
 
 @contextmanager
-def spring_stack() -> Iterator[tuple[httpx.Client, Harness]]:
+def spring_stack(
+    extra_env: dict[str, str] | None = None,
+) -> Iterator[tuple[httpx.Client, Harness]]:
     jar = spring_jar()
     assert jar is not None
     harness = build_harness(approval_key=APPROVAL_KEY)
@@ -168,6 +170,7 @@ def spring_stack() -> Iterator[tuple[httpx.Client, Harness]]:
                 "SPRING_DATASOURCE_URL": url,
                 "SPRING_DATASOURCE_USERNAME": user,
                 "SPRING_DATASOURCE_PASSWORD": password,
+                **(extra_env or {}),
             }
             log = (tmp / "spring.log").open("w")
             proc = subprocess.Popen(

@@ -18,6 +18,7 @@ import (
 
 	"github.com/joyrana/enterprise-api-copilot/apps/cli/internal/client"
 	"github.com/joyrana/enterprise-api-copilot/apps/cli/internal/config"
+	"github.com/joyrana/enterprise-api-copilot/apps/cli/internal/oidc"
 	"github.com/joyrana/enterprise-api-copilot/apps/cli/internal/output"
 )
 
@@ -66,7 +67,8 @@ Usage:
 Commands:
   version [--short]                  Print version information
   doctor                             Check configuration, backend and login
-  login --user NAME | --token-stdin  Authenticate (dev users in local mode, or a token on stdin)
+  login                              Sign in with your browser (single sign-on)
+  login --user NAME | --token-stdin  Development user in local mode, or a token on stdin
   logout                             Forget the stored token
   ask QUERY... [--env sandbox] [--conversation ID]  Ask the copilot to do something
   conversations new                  Start a conversation (earlier turns give follow-ups context)
@@ -229,6 +231,9 @@ func (a *app) client(requireToken bool) (*client.Client, config.Config, error) {
 	if requireToken && cfg.Token == "" {
 		return nil, cfg, errors.New("not logged in; run 'copilot login'")
 	}
+	if err := a.renew(&cfg); err != nil {
+		return nil, cfg, err
+	}
 	c, err := client.New(cfg.BackendURL, cfg.Token, version, a.timeout)
 	if err != nil {
 		return nil, cfg, fmt.Errorf("backend client: %w", err)
@@ -264,8 +269,8 @@ func (a *app) login(ctx context.Context, args []string) (int, error) {
 	if _, err := parse(fs, args); err != nil {
 		return ExitUsage, err
 	}
-	if (*user == "") == !*tokenStdin {
-		return ExitUsage, usagef("login needs exactly one of --user NAME or --token-stdin")
+	if *user != "" && *tokenStdin {
+		return ExitUsage, usagef("login takes either --user NAME or --token-stdin")
 	}
 	cfg, err := a.loadConfig()
 	if err != nil {
@@ -276,13 +281,19 @@ func (a *app) login(ctx context.Context, args []string) (int, error) {
 		return ExitError, fmt.Errorf("backend client: %w", err)
 	}
 	token := ""
-	if *tokenStdin {
+	cfg.RefreshToken, cfg.Issuer, cfg.ClientID, cfg.ExpiresAt = "", "", "", time.Time{}
+	switch {
+	case *tokenStdin:
 		raw, err := io.ReadAll(io.LimitReader(a.io.In, 16<<10))
 		if err != nil {
 			return ExitError, fmt.Errorf("read token: %w", err)
 		}
 		token = strings.TrimSpace(string(raw))
-	} else {
+	case *user == "":
+		if token, err = a.singleSignOn(ctx, c, &cfg); err != nil {
+			return ExitError, err
+		}
+	default:
 		t, err := c.DevToken(ctx, *user)
 		if err != nil {
 			return ExitError, fmt.Errorf("login: %w", err)
@@ -305,12 +316,72 @@ func (a *app) login(ctx context.Context, args []string) (int, error) {
 	return ExitOK, nil
 }
 
+// singleSignOn runs the device flow: the user confirms a code in any browser.
+func (a *app) singleSignOn(ctx context.Context, c *client.Client, cfg *config.Config) (string, error) {
+	auth, err := c.AuthConfig(ctx)
+	var refused *client.APIError
+	if errors.As(err, &refused) && refused.Status == 404 {
+		return "", usagef("this platform does not offer single sign-on: use --user NAME or --token-stdin")
+	}
+	if err != nil {
+		return "", fmt.Errorf("login: %w", err)
+	}
+	if auth.Mode != "oidc" {
+		return "", usagef("this platform runs in local mode: use login --user NAME")
+	}
+	if auth.CLIClientID == "" {
+		return "", errors.New("the platform has no sign-in client for the CLI (COPILOT_OIDC_CLI_CLIENT_ID); use --token-stdin")
+	}
+	provider, err := oidc.Discover(ctx, auth.Issuer)
+	if err != nil {
+		return "", err
+	}
+	device, err := provider.StartDevice(ctx, auth.CLIClientID, auth.Scopes)
+	if err != nil {
+		return "", err
+	}
+	_, _ = fmt.Fprintf(a.io.Err, "Open %s\nand confirm the code: %s\n", device.VerificationURI, device.UserCode)
+	if device.VerificationURIComplete != "" {
+		_, _ = fmt.Fprintf(a.io.Err, "Or open this link directly: %s\n", device.VerificationURIComplete)
+	}
+	tokens, err := provider.Wait(ctx, auth.CLIClientID, device, time.Sleep)
+	if err != nil {
+		return "", err
+	}
+	cfg.Issuer, cfg.ClientID, cfg.RefreshToken = auth.Issuer, auth.CLIClientID, tokens.RefreshToken
+	cfg.ExpiresAt = expiry(tokens)
+	return tokens.AccessToken, nil
+}
+
+func expiry(t oidc.Tokens) time.Time {
+	return time.Now().Add(time.Duration(t.ExpiresIn) * time.Second).UTC().Truncate(time.Second)
+}
+
+// renew replaces an access token that is about to expire, if the login allows it.
+func (a *app) renew(cfg *config.Config) error {
+	if cfg.RefreshToken == "" || cfg.ExpiresAt.IsZero() || time.Until(cfg.ExpiresAt) > 30*time.Second {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	provider, err := oidc.Discover(ctx, cfg.Issuer)
+	if err != nil {
+		return err
+	}
+	tokens, err := provider.Refresh(ctx, cfg.ClientID, cfg.RefreshToken)
+	if err != nil {
+		return fmt.Errorf("your login has expired; run 'copilot login' (%w)", err)
+	}
+	cfg.Token, cfg.RefreshToken, cfg.ExpiresAt = tokens.AccessToken, tokens.RefreshToken, expiry(tokens)
+	return config.Save(a.configPath, *cfg)
+}
+
 func (a *app) logout() (int, error) {
 	cfg, err := a.loadConfig()
 	if err != nil {
 		return ExitError, err
 	}
-	cfg.Token, cfg.Subject = "", ""
+	cfg = config.Config{BackendURL: cfg.BackendURL}
 	if err := config.Save(a.configPath, cfg); err != nil {
 		return ExitError, err
 	}

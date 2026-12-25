@@ -19,16 +19,20 @@ import tools.jackson.databind.ObjectMapper;
 /** The token format is the contract with the agent's skill runtime (ADR-0006). */
 class ApprovalMinterTest {
 
+  private static final CopilotProperties.Oidc OIDC =
+      new CopilotProperties.Oidc("web", "cli", "openid", "tenant_id", "roles", "");
+
   private static final String KEY = "test-only-approval-key-0123456789abcdef0123";
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private static ApprovalMinter minter(String key) {
     return new ApprovalMinter(
         new CopilotProperties(
-            new CopilotProperties.Auth("k", "i", "a", 3600, false, "", null),
+            new CopilotProperties.Auth("k", "i", "a", 3600, false, "", null, OIDC),
             new CopilotProperties.Agent("http://x", "k", 120, 10),
             new CopilotProperties.Approval(key, 600),
-            "sandbox"),
+            "sandbox",
+            java.util.List.of("sandbox")),
         MAPPER);
   }
 

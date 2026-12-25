@@ -67,6 +67,60 @@ export function describeProgress(event: RunProgressEvent): string | null {
   }
 }
 
+/** The server answered and said no: trying again will not help (unless it is overloaded). */
+export class StreamRefusedError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`event stream failed: HTTP ${status}`);
+    this.name = 'StreamRefusedError';
+    this.status = status;
+  }
+}
+
+const MAX_RECONNECTS = 8;
+
+/**
+ * Follows a run to its final `status` event. When the connection drops (network change, proxy
+ * timeout, server restart) it reconnects after the last event received, with growing pauses.
+ */
+export async function followEventStream(
+  url: string,
+  headers: () => Record<string, string>,
+  onEvent: (event: RunProgressEvent) => void,
+  options: {
+    fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
+    lastEventId?: number;
+    retryDelayMs?: number;
+  } = {}
+): Promise<void> {
+  let last = options.lastEventId;
+  let finished = false;
+  let failures = 0;
+  const receive = (event: RunProgressEvent) => {
+    failures = 0;
+    if (event.kind === 'timeout') return; // the server's time limit for one connection
+    if (event.id !== null) last = event.id;
+    if (event.kind === 'status') finished = true;
+    onEvent(event);
+  };
+  for (;;) {
+    let problem: unknown = new Error('event stream ended early');
+    try {
+      await readEventStream(url, headers(), receive, { ...options, lastEventId: last });
+    } catch (err) {
+      if (options.signal?.aborted) throw err;
+      if (err instanceof StreamRefusedError && err.status < 500 && err.status !== 429) throw err;
+      problem = err;
+    }
+    if (finished) return;
+    if (++failures > MAX_RECONNECTS) throw problem;
+    const pause = Math.min(10_000, (options.retryDelayMs ?? 500) * 2 ** (failures - 1));
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+}
+
 /**
  * Follows `GET {url}` as an event stream until the server closes it. Reconnects are the
  * caller's job (pass `lastEventId` to resume).
@@ -88,7 +142,7 @@ export async function readEventStream(
     redirect: 'error',
   });
   if (!response.ok || !response.body) {
-    throw new Error(`event stream failed: HTTP ${response.status}`);
+    throw new StreamRefusedError(response.status);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

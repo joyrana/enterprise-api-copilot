@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Send, Loader2, Bot, User, Sparkles } from 'lucide-react';
 import { ApiError, type Run } from '@/api/client';
 import { describeProgress } from '@/api/sse';
-import { platform, getToken, setToken } from '@/api/session';
+import { getConversationId, platform, setConversationId } from '@/api/session';
+import { mayDecide, useAuth } from '@/components/auth/AuthContext';
 import { GenUI } from '@/components/genui/GenUI';
 
 type Message =
@@ -19,6 +20,15 @@ function describeError(err: unknown): string {
     return `${err.code} (HTTP ${err.status}): ${err.message}${err.requestId ? ` — request ${err.requestId}` : ''}`;
   }
   return err instanceof Error ? err.message : 'Unexpected error';
+}
+
+/** A stored run as the two messages it was. */
+function asMessages(run: Run): Message[] {
+  const timestamp = new Date(run.created_at);
+  return [
+    { id: `${run.run_id}-q`, role: 'user', content: run.query, timestamp },
+    { id: `${run.run_id}-a`, role: 'assistant', content: run.message, timestamp, run },
+  ];
 }
 
 function runBadge(run: Run): string {
@@ -48,31 +58,68 @@ export function ChatPage() {
   const [isLoading, setIsLoading] = useState(false);
   // Live steps of the run in progress (no bare spinner).
   const [progress, setProgress] = useState<string[]>([]);
-  const [signedIn, setSignedIn] = useState<boolean>(() => getToken() !== null);
-  const [devUser, setDevUser] = useState('alice');
-  // One conversation per page load: earlier turns give the agent context for follow-ups.
-  const conversation = useRef<string | undefined>(undefined);
+  const { me, environment } = useAuth();
+  // One conversation per tab: earlier turns give the agent context for follow-ups.
+  const conversation = useRef<string | null>(getConversationId());
+
+  useEffect(() => {
+    const id = conversation.current;
+    if (!id) return;
+    let current = true;
+    platform
+      .getConversation(id)
+      .then(({ runs }) => {
+        if (!current) return;
+        setMessages((prev) => (prev.length ? prev : runs.flatMap(asMessages)));
+        const last = runs[runs.length - 1];
+        if (last?.status === 'RUNNING') follow(last.run_id).catch(showError);
+      })
+      .catch((err: unknown) => {
+        if (!current) return;
+        if (err instanceof ApiError && err.status === 404)
+          startOver(); // gone, or not ours
+        else showError(err);
+      });
+    return () => {
+      current = false;
+    };
+    // Once per visit: the conversation in this tab is only loaded, never watched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const append = (message: Message) => setMessages((prev) => [...prev, message]);
   const stamp = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-  const signIn = async () => {
-    try {
-      const token = await platform.devToken(devUser.trim());
-      setToken(token.access_token);
-      setSignedIn(true);
-    } catch (err) {
-      append({
-        id: stamp(),
-        role: 'error',
-        content: `Sign-in failed: ${describeError(err)}`,
-        timestamp: new Date(),
-      });
-    }
+  const showError = (err: unknown) =>
+    append({ id: stamp(), role: 'error', content: describeError(err), timestamp: new Date() });
+
+  const startOver = () => {
+    conversation.current = null;
+    setConversationId(null);
+    setMessages([]);
   };
 
   const showRun = (run: Run) =>
     append({ id: stamp(), role: 'assistant', content: run.message, timestamp: new Date(), run });
+
+  const follow = async (runId: string) => {
+    setIsLoading(true);
+    setProgress([]);
+    try {
+      await platform.streamRun(runId, (event) => {
+        const line = describeProgress(event);
+        if (line) setProgress((prev) => [...prev, line]);
+      });
+      const run = await platform.getRun(runId);
+      setMessages((prev) => [
+        ...prev.filter((m) => !(m.role === 'assistant' && m.run?.run_id === runId)),
+        ...asMessages(run).slice(1),
+      ]);
+    } finally {
+      setIsLoading(false);
+      setProgress([]);
+    }
+  };
 
   const handleSend = async () => {
     const query = input.trim();
@@ -83,15 +130,12 @@ export function ChatPage() {
     try {
       if (!conversation.current) {
         conversation.current = (await platform.createConversation()).conversation_id;
+        setConversationId(conversation.current);
       }
       setProgress([]);
-      const started = await platform.createRunAsync(query, 'sandbox', conversation.current);
+      const started = await platform.createRunAsync(query, environment, conversation.current);
       if (started.status === 'RUNNING') {
-        await platform.streamRun(started.run_id, (event) => {
-          const line = describeProgress(event);
-          if (line) setProgress((prev) => [...prev, line]);
-        });
-        showRun(await platform.getRun(started.run_id));
+        await follow(started.run_id);
       } else {
         showRun(started); // routed to a run that was waiting for this answer
       }
@@ -130,45 +174,24 @@ export function ChatPage() {
     }
   };
 
-  if (!signedIn) {
-    return (
-      <div className="max-w-md mx-auto mt-16 card space-y-4">
-        <h1 className="text-xl font-bold text-white">Sign in</h1>
-        <p className="text-sm text-gray-400">
-          Local development sign-in (synthetic users). Production sign-in uses the platform&apos;s
-          identity provider.
-        </p>
-        <label className="block text-sm text-gray-300" htmlFor="dev-user">
-          Development user
-        </label>
-        <input
-          id="dev-user"
-          value={devUser}
-          onChange={(e) => setDevUser(e.target.value)}
-          className="w-full bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 text-sm text-gray-100"
-        />
-        <button onClick={signIn} className="btn-primary px-3 py-1.5">
-          Sign in
-        </button>
-        {messages
-          .filter((m) => m.role === 'error')
-          .map((m) => (
-            <p key={m.id} role="alert" className="text-sm text-red-400">
-              {m.content}
-            </p>
-          ))}
-      </div>
-    );
-  }
-
   return (
     <div className="flex flex-col h-[calc(100vh-8rem)] max-w-4xl mx-auto">
-      <div className="mb-4">
-        <h1 className="text-2xl font-bold text-white">Chat</h1>
-        <p className="text-gray-400 text-sm mt-1">
-          Requests run against the configured environment (sandbox by default). Writes always need
-          an approver.
-        </p>
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Chat</h1>
+          <p className="text-gray-400 text-sm mt-1">
+            Requests run against <strong>{environment}</strong>. Writes always need an approver.
+          </p>
+        </div>
+        {messages.length > 0 && (
+          <button
+            onClick={startOver}
+            disabled={isLoading}
+            className="px-3 py-1.5 rounded-lg border border-gray-700 text-sm whitespace-nowrap"
+          >
+            New conversation
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto space-y-4 mb-4" aria-live="polite">
@@ -230,6 +253,7 @@ export function ChatPage() {
                 <GenUI
                   run={message.run}
                   busy={isLoading}
+                  canDecide={mayDecide(me, message.run.requested_by)}
                   decide={(approve) => message.run && decide(message.run, approve)}
                   clarify={(answer) => message.run && clarify(message.run, answer)}
                 />

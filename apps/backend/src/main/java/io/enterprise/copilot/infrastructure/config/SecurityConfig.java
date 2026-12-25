@@ -29,10 +29,10 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtDecoders;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
@@ -54,7 +54,11 @@ import tools.jackson.databind.ObjectMapper;
 public class SecurityConfig {
 
   private static final String[] PUBLIC_PATHS = {
-    "/api/v1/health", "/api/v1/auth/dev-token", "/actuator/health/**", "/actuator/info"
+    "/api/v1/health",
+    "/api/v1/auth/dev-token",
+    "/api/v1/auth/config",
+    "/actuator/health/**",
+    "/actuator/info"
   };
 
   @Value("${app.cors.allowed-origins:http://localhost:3000}")
@@ -116,19 +120,21 @@ public class SecurityConfig {
   @Bean
   public JwtDecoder jwtDecoder(CopilotProperties properties) {
     CopilotProperties.Auth auth = properties.auth();
-    JwtDecoder decoder;
-    NimbusJwtDecoder local = null;
     if (auth.usesOidc()) {
-      decoder = JwtDecoders.fromIssuerLocation(auth.oidcIssuerUri());
-      if (decoder instanceof NimbusJwtDecoder nimbus) {
-        nimbus.setJwtValidator(validators(auth, auth.oidcIssuerUri()));
-      }
-      return decoder;
+      // Resolved on first use, so the platform starts while the identity provider is down.
+      return new SupplierJwtDecoder(
+          () -> {
+            NimbusJwtDecoder decoder =
+                NimbusJwtDecoder.withIssuerLocation(auth.oidcIssuerUri()).build();
+            decoder.setClaimSetConverter(new IdentityClaims(auth.oidc()));
+            decoder.setJwtValidator(validators(auth, auth.oidcIssuerUri()));
+            return decoder;
+          });
     }
     if (auth.tokenKey() == null || auth.tokenKey().getBytes(StandardCharsets.UTF_8).length < 32) {
       throw new IllegalStateException("copilot.auth.token-key must be at least 32 bytes");
     }
-    local =
+    NimbusJwtDecoder local =
         NimbusJwtDecoder.withSecretKey(
                 new SecretKeySpec(auth.tokenKey().getBytes(StandardCharsets.UTF_8), "HmacSHA256"))
             .macAlgorithm(MacAlgorithm.HS256)

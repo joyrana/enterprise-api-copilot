@@ -21,16 +21,20 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 /** Service tokens are what the Python agent service verifies; check the claims it requires. */
 class TokenServiceTest {
 
+  private static final CopilotProperties.Oidc OIDC =
+      new CopilotProperties.Oidc("web", "cli", "openid", "tenant_id", "roles", "");
+
   private static final String PLATFORM_KEY = "test-only-platform-token-key-0123456789abcdef";
   private static final String SERVICE_KEY = "test-only-service-token-key-0123456789abcdef";
 
   private static CopilotProperties props(String serviceKey) {
     return new CopilotProperties(
         new CopilotProperties.Auth(
-            PLATFORM_KEY, "copilot-platform", "copilot-platform", 3600, true, "", null),
+            PLATFORM_KEY, "copilot-platform", "copilot-platform", 3600, true, "", null, OIDC),
         new CopilotProperties.Agent("http://x", serviceKey, 120, 10),
         new CopilotProperties.Approval("a".repeat(32), 600),
-        "sandbox");
+        "sandbox",
+        java.util.List.of("sandbox"));
   }
 
   private static Jwt decode(String token, String key) {

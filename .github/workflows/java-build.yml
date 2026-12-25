@@ -7,12 +7,16 @@ on:
       - 'apps/backend/**'
       - 'contracts/**'
       - 'tests/contract/**'
+      - 'tests/oidc/**'
+      - 'deployment/keycloak/**'
       - '.github/workflows/java-build.yml'
   pull_request:
     paths:
       - 'apps/backend/**'
       - 'contracts/**'
       - 'tests/contract/**'
+      - 'tests/oidc/**'
+      - 'deployment/keycloak/**'
 
 permissions:
   contents: read
@@ -95,3 +99,21 @@ jobs:
           COPILOT_SPRING_DB_USER: copilot
           COPILOT_SPRING_DB_PASSWORD: ci-only-not-a-secret
         run: uv run --no-sync pytest -q tests/contract
+      - name: Start Keycloak with the development realm
+        run: |
+          docker run -d --name keycloak -p 8180:8080 \
+            -v "$PWD/deployment/keycloak:/opt/keycloak/data/import:ro" \
+            quay.io/keycloak/keycloak:26.4 start-dev --import-realm
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:8180/realms/copilot/.well-known/openid-configuration >/dev/null && exit 0
+            sleep 2
+          done
+          docker logs keycloak >&2
+          exit 1
+      - name: Sign-in end to end (web PKCE flow, CLI device flow, approved write)
+        env:
+          COPILOT_TEST_OIDC_ISSUER: http://localhost:8180/realms/copilot
+          COPILOT_SPRING_DB_URL: jdbc:postgresql://127.0.0.1:5432/copilot_contract
+          COPILOT_SPRING_DB_USER: copilot
+          COPILOT_SPRING_DB_PASSWORD: ci-only-not-a-secret
+        run: uv run --no-sync pytest -q tests/oidc

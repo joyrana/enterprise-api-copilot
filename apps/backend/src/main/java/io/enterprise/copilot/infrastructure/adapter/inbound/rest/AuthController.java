@@ -92,4 +92,26 @@ public class AuthController {
         "roles",
         caller.roles().stream().sorted().toList());
   }
+
+  /**
+   * How clients sign in, and which environments they may offer. Public: it holds no secrets.
+   *
+   * @return the sign-in configuration
+   */
+  @GetMapping("/auth/config")
+  public Map<String, Object> config() {
+    Map<String, Object> out = new LinkedHashMap<>();
+    CopilotProperties.Auth auth = properties.auth();
+    out.put("mode", auth.usesOidc() ? "oidc" : "dev");
+    if (auth.usesOidc()) {
+      out.put("issuer", auth.oidcIssuerUri());
+      out.put("web_client_id", auth.oidc().webClientId());
+      out.put("cli_client_id", auth.oidc().cliClientId());
+      out.put("scopes", auth.oidc().scopes());
+      out.put("audience", auth.audience());
+    }
+    out.put("environments", properties.environments());
+    out.put("default_environment", properties.defaultEnvironment());
+    return out;
+  }
 }

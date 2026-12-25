@@ -165,6 +165,12 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	return h, c.do(ctx, http.MethodGet, "/api/v1/health", nil, nil, &h)
 }
 
+// AuthConfig tells how to sign in to this platform.
+func (c *Client) AuthConfig(ctx context.Context) (AuthConfig, error) {
+	var a AuthConfig
+	return a, c.do(ctx, http.MethodGet, "/api/v1/auth/config", nil, nil, &a)
+}
+
 // DevToken obtains a development token (local mode only).
 func (c *Client) DevToken(ctx context.Context, subject string) (Token, error) {
 	var t Token

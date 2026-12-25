@@ -31,6 +31,9 @@ import tools.jackson.databind.ObjectMapper;
 /** The real HTTP client against a local stub of the agent service. */
 class HttpAgentGatewayTest {
 
+  private static final CopilotProperties.Oidc OIDC =
+      new CopilotProperties.Oidc("web", "cli", "openid", "tenant_id", "roles", "");
+
   private static final Caller CALLER = new Caller("alice", "acme", Set.of("developer"));
   private HttpServer server;
   private final AtomicReference<String> seenAuth = new AtomicReference<>();
@@ -88,10 +91,18 @@ class HttpAgentGatewayTest {
     CopilotProperties props =
         new CopilotProperties(
             new CopilotProperties.Auth(
-                "k".repeat(40), "copilot-platform", "copilot-platform", 3600, false, "", null),
+                "k".repeat(40),
+                "copilot-platform",
+                "copilot-platform",
+                3600,
+                false,
+                "",
+                null,
+                OIDC),
             new CopilotProperties.Agent(baseUrl, "s".repeat(40), 120, 5),
             new CopilotProperties.Approval("a".repeat(40), 600),
-            "sandbox");
+            "sandbox",
+            java.util.List.of("sandbox"));
     return new HttpAgentGateway(props, new ObjectMapper(), new TokenService(props));
   }
 

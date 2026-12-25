@@ -15,13 +15,24 @@ import org.springframework.mock.env.MockEnvironment;
 /** Development sign-in must be impossible unless the local profile was chosen on purpose. */
 class SecureStartupCheckTest {
 
+  private static final CopilotProperties.Oidc OIDC =
+      new CopilotProperties.Oidc("web", "cli", "openid", "tenant_id", "roles", "");
+
   private static CopilotProperties props(boolean devToken, String issuer) {
     return new CopilotProperties(
         new CopilotProperties.Auth(
-            "k".repeat(32), "copilot-platform", "copilot-platform", 3600, devToken, "", issuer),
+            "k".repeat(32),
+            "copilot-platform",
+            "copilot-platform",
+            3600,
+            devToken,
+            "",
+            issuer,
+            OIDC),
         new CopilotProperties.Agent("http://x", "s".repeat(32), 120, 10),
         new CopilotProperties.Approval("a".repeat(32), 600),
-        "sandbox");
+        "sandbox",
+        java.util.List.of("sandbox"));
   }
 
   private static MockEnvironment profile(String... names) {
