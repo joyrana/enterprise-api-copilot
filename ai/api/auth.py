@@ -1,6 +1,7 @@
 """Bearer-token authentication for the platform facade and the internal agent API.
 
-* HS256 only, with the algorithm pinned on verification (no ``alg`` confusion, no ``none``).
+* The algorithm is pinned to the kind of key (no ``alg`` confusion, no ``none``): ES256 for the
+  platform's public keys, HS256 for a shared key, which only local mode accepts.
 * Required claims: ``iss``, ``aud``, ``sub``, ``tenant_id``, ``roles``, ``iat``, ``exp``.
 * Lifetimes are bounded (``max_ttl_s``); verification allows 30 s clock skew.
 * The principal is derived only from a verified token — never from request bodies.
@@ -16,6 +17,7 @@ from collections.abc import Callable
 from typing import Any
 
 import jwt
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 
 from skills.runtime.contracts import Principal
 
@@ -31,16 +33,20 @@ class AuthError(Exception):
 class TokenAuthority:
     def __init__(
         self,
-        key: bytes,
+        key: bytes | None,
         *,
+        public_keys: tuple[EllipticCurvePublicKey, ...] = (),
         issuer: str,
         audience: str,
         max_ttl_s: int = 3600,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        if len(key) < MIN_KEY_BYTES:
+        if key is None and not public_keys:
+            raise ValueError("a signing key or a public key is required")
+        if key is not None and len(key) < MIN_KEY_BYTES:
             raise ValueError(f"signing key must be at least {MIN_KEY_BYTES} bytes")
         self._key = key
+        self._public_keys = public_keys
         self.issuer = issuer
         self.audience = audience
         self.max_ttl_s = max_ttl_s
@@ -58,21 +64,12 @@ class TokenAuthority:
             "iat": now,
             "exp": now + ttl,
         }
+        if self._key is None:
+            raise RuntimeError("only the platform can issue these tokens")
         return jwt.encode(claims, self._key, algorithm=ALGORITHM)
 
     def verify(self, token: str) -> Principal:
-        try:
-            claims = jwt.decode(
-                token,
-                self._key,
-                algorithms=[ALGORITHM],
-                audience=self.audience,
-                issuer=self.issuer,
-                leeway=30,
-                options={"require": REQUIRED_CLAIMS},
-            )
-        except jwt.PyJWTError as exc:
-            raise AuthError("invalid or expired token") from exc
+        claims = self._claims(token)
         if int(claims["exp"]) - int(claims["iat"]) > self.max_ttl_s:
             raise AuthError("token lifetime exceeds policy")
         roles = claims["roles"]
@@ -86,6 +83,27 @@ class TokenAuthority:
             )
         except ValueError as exc:
             raise AuthError("malformed principal claims") from exc
+
+    def _claims(self, token: str) -> dict[str, Any]:
+        candidates: list[tuple[Any, str]] = [(key, "ES256") for key in self._public_keys]
+        if self._key is not None:
+            candidates.append((self._key, ALGORITHM))
+        for key, algorithm in candidates:
+            try:
+                return jwt.decode(
+                    token,
+                    key,
+                    algorithms=[algorithm],
+                    audience=self.audience,
+                    issuer=self.issuer,
+                    leeway=30,
+                    options={"require": REQUIRED_CLAIMS},
+                )
+            except (jwt.InvalidSignatureError, jwt.InvalidAlgorithmError):
+                continue  # perhaps the next key made it
+            except jwt.PyJWTError as exc:
+                raise AuthError("invalid or expired token") from exc
+        raise AuthError("invalid or expired token")
 
 
 def bearer(header: str | None) -> str:

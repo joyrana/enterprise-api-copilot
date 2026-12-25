@@ -4,8 +4,8 @@
     python -m ai.api agent --port 8001      # internal agent-service API
 
 Configuration comes from the environment (``.env.example``). The agent API needs
-``COPILOT_SERVICE_TOKEN_KEY`` (≥32 bytes) shared with the platform; in local mode a random
-key is generated and printed once to stderr if it is missing.
+``COPILOT_PLATFORM_PUBLIC_KEY``; in local mode ``COPILOT_SERVICE_TOKEN_KEY`` (≥32 bytes) works too,
+and a random one is generated and printed once to stderr if it is missing.
 """
 
 from __future__ import annotations
@@ -49,15 +49,15 @@ def main(argv: list[str] | None = None) -> None:
         port = args.port or 8080
     else:
         key = os.environ.get("COPILOT_SERVICE_TOKEN_KEY", "").encode()
-        if not key:
-            if settings.runtime_mode not in {"local", "test"}:
-                raise SystemExit("COPILOT_SERVICE_TOKEN_KEY is required outside local/test mode")
+        if settings.runtime_mode not in {"local", "test"}:
+            key = b""  # only the platform's public key counts (checked by build_services)
+        elif not key:
             generated = secrets.token_urlsafe(48)
             print(f"dev-only COPILOT_SERVICE_TOKEN_KEY={generated}", file=sys.stderr)
             key = generated.encode()
         if services.state is None:
             raise SystemExit("COPILOT_STATE_DB is required for the agent service (durable runs)")
-        app = create_agent_app(services, service_key=key, store=services.state)
+        app = create_agent_app(services, service_key=key or None, store=services.state)
         port = args.port or 8001
     # Event streams can stay open for minutes: cut them after 5 s so that running runs get the
     # rest of the shutdown window (RunService.drain).

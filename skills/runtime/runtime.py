@@ -23,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from ai.telemetry import Telemetry
-from skills.runtime.approvals import ApprovalSigner, ApprovalStore, action_hash
+from skills.runtime.approvals import ApprovalStore, ApprovalVerifier, action_hash
 from skills.runtime.audit import AuditEvent, AuditSink
 from skills.runtime.contracts import (
     InvocationContext,
@@ -54,7 +54,7 @@ class SkillRuntime:
         registry: SkillRegistry,
         policy: PolicyDecisionPort,
         environments: EnvironmentPolicy,
-        approval_signer: ApprovalSigner,
+        approval_signer: ApprovalVerifier,
         approval_store: ApprovalStore,
         idempotency_store: IdempotencyStore,
         audit_sink: AuditSink,

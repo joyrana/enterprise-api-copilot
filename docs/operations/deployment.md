@@ -19,9 +19,10 @@ It runs the agent in production mode on PostgreSQL, with synthetic APIs and deve
 1. Create the database and a Secret:
 
    ```bash
+   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signing.pem
+   openssl pkey -in signing.pem -pubout -out signing.pub.pem
    kubectl create secret generic copilot-keys \
-     --from-literal=service-token-key="$(openssl rand -base64 48)" \
-     --from-literal=approval-key="$(openssl rand -base64 48)" \
+     --from-file=signing-key=signing.pem --from-file=signing-public-key=signing.pub.pem \
      --from-literal=postgres-password='…'
    ```
 
@@ -52,6 +53,7 @@ It runs the agent in production mode on PostgreSQL, with synthetic APIs and deve
    ```
 
    ```bash
+   # From a release (docs/operations/releasing.md), or from a checkout with built images:
    helm install copilot deployment/helm/enterprise-api-copilot -f values-prod.yaml
    ```
 

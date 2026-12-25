@@ -6,10 +6,17 @@
  */
 package io.enterprise.copilot.application;
 
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import io.enterprise.copilot.infrastructure.config.CopilotProperties;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Date;
 import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -39,6 +46,7 @@ public class TokenService {
   private final CopilotProperties properties;
   private final JwtEncoder platformEncoder;
   private final JwtEncoder serviceEncoder;
+  private final SigningKey signingKey;
 
   /**
    * Creates the service.
@@ -52,7 +60,12 @@ public class TokenService {
         properties.auth().usesOidc()
             ? null
             : encoder(properties.auth().tokenKey(), "copilot.auth.token-key");
-    this.serviceEncoder = encoder(properties.agent().serviceKey(), "copilot.agent.service-key");
+    this.signingKey =
+        properties.usesSigningKey() ? SigningKey.parse(properties.signingKey()) : null;
+    this.serviceEncoder =
+        signingKey != null
+            ? null
+            : encoder(properties.agent().serviceKey(), "copilot.agent.service-key");
   }
 
   private static JwtEncoder encoder(String key, String name) {
@@ -85,8 +98,31 @@ public class TokenService {
    * @return the signed token
    */
   public String issueServiceToken(Caller caller) {
-    return sign(
-        serviceEncoder, caller, AGENT_AUDIENCE, properties.agent().serviceTokenTtlSeconds());
+    int ttlSeconds = properties.agent().serviceTokenTtlSeconds();
+    return signingKey != null
+        ? signWithPrivateKey(caller, ttlSeconds)
+        : sign(serviceEncoder, caller, AGENT_AUDIENCE, ttlSeconds);
+  }
+
+  private String signWithPrivateKey(Caller caller, int ttlSeconds) {
+    Instant now = Instant.now();
+    JWTClaimsSet claims =
+        new JWTClaimsSet.Builder()
+            .issuer(ISSUER)
+            .audience(AGENT_AUDIENCE)
+            .subject(caller.subject())
+            .issueTime(Date.from(now))
+            .expirationTime(Date.from(now.plusSeconds(ttlSeconds)))
+            .claim("tenant_id", caller.tenantId())
+            .claim("roles", caller.roles().stream().sorted().toList())
+            .build();
+    SignedJWT token = new SignedJWT(new JWSHeader(JWSAlgorithm.ES256), claims);
+    try {
+      token.sign(new ECDSASigner(signingKey.key()));
+    } catch (JOSEException e) {
+      throw new IllegalStateException("ES256 signing failed", e);
+    }
+    return token.serialize();
   }
 
   private static String sign(JwtEncoder encoder, Caller caller, String audience, int ttlSeconds) {

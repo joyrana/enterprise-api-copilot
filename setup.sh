@@ -93,7 +93,7 @@ elif have mvn && have java; then
 else
   warn "mvn/java not found, skipping (needs Java 21 and Maven 3.9+)"
 fi
-have docker || warn "docker not found: needed only for ./dev.sh --with-backend (PostgreSQL + Redis)"
+have docker || warn "docker not found: needed only for ./dev.sh --with-backend (PostgreSQL)"
 
 # ─── .env ────────────────────────────────────────────────────────────────────
 step "Local configuration (.env)"
@@ -125,6 +125,16 @@ set_if_blank COPILOT_GATEWAY_SANDBOX_CLIENT_SECRET "$sandbox_secret"
 set_if_blank COPILOT_APPROVAL_KEY "$(random_secret)"
 set_if_blank COPILOT_PLATFORM_TOKEN_KEY "$(random_secret)"
 set_if_blank COPILOT_SERVICE_TOKEN_KEY "$(random_secret)"
+# Key pair for the Spring platform (signs) and the agent (verifies). Always replaced together.
+if [ -z "$(env_value COPILOT_SIGNING_KEY)" ]; then
+  # An .env from before these keys existed has no lines for them.
+  for key in COPILOT_SIGNING_KEY COPILOT_PLATFORM_PUBLIC_KEY; do
+    grep -q "^$key=$" .env || printf '%s=\n' "$key" >>.env
+  done
+  pair="$(.venv/bin/python scripts/signing_key.py)"
+  set_if_blank COPILOT_SIGNING_KEY "$(printf '%s' "$pair" | head -n 1)"
+  set_if_blank COPILOT_PLATFORM_PUBLIC_KEY "$(printf '%s' "$pair" | tail -n 1)"
+fi
 mkdir -p .copilot
 
 step "Done"

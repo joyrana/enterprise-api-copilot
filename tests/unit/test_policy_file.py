@@ -5,11 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic import ValidationError
 
 from ai.bootstrap import Settings, build_services
 from skills.runtime.contracts import Principal
 from skills.runtime.policy import DEFAULT_ROLE_PERMISSIONS, FilePolicyEngine, PolicyFile
+from tests.support import public_text
 
 DEFAULT = Path(__file__).resolve().parents[2] / "deployment" / "policy" / "default.yaml"
 
@@ -53,7 +55,7 @@ def test_mistakes_are_errors(broken: dict[str, object]) -> None:
 def test_production_mode_starts_with_a_policy_file_and_only_then(tmp_path: Path) -> None:
     env = {
         "COPILOT_RUNTIME_MODE": "production",
-        "COPILOT_APPROVAL_KEY": "k" * 40,
+        "COPILOT_PLATFORM_PUBLIC_KEY": public_text(ec.generate_private_key(ec.SECP256R1())),
         "COPILOT_LLM_PROVIDER": "none",
         "COPILOT_STATE_DB": str(tmp_path / "s.db"),
     }
@@ -61,3 +63,6 @@ def test_production_mode_starts_with_a_policy_file_and_only_then(tmp_path: Path)
         build_services(Settings.from_env(env))
     services = build_services(Settings.from_env({**env, "COPILOT_POLICY_FILE": str(DEFAULT)}))
     assert isinstance(services.policy, FilePolicyEngine)
+    shared = {**env, "COPILOT_POLICY_FILE": str(DEFAULT), "COPILOT_PLATFORM_PUBLIC_KEY": ""}
+    with pytest.raises(RuntimeError, match="COPILOT_PLATFORM_PUBLIC_KEY"):
+        build_services(Settings.from_env({**shared, "COPILOT_APPROVAL_KEY": "k" * 40}))

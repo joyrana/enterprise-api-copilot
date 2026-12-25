@@ -60,8 +60,7 @@ spec:
             - { name: COPILOT_WRITE_ENVIRONMENTS, value: {{ join "," .Values.writeEnvironments | quote }} }
             - { name: COPILOT_STATE_DB, value: {{ include "copilot.stateDb" . | quote }} }
             {{- include "copilot.secretEnv" (dict "root" . "name" "PGPASSWORD" "key" "postgres-password") | nindent 12 }}
-            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_SERVICE_TOKEN_KEY" "key" "service-token-key") | nindent 12 }}
-            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_APPROVAL_KEY" "key" "approval-key") | nindent 12 }}
+            {{- include "copilot.secretEnv" (dict "root" . "name" "COPILOT_PLATFORM_PUBLIC_KEY" "key" "signing-public-key") | nindent 12 }}
             - { name: COPILOT_LLM_PROVIDER, value: {{ .Values.agent.llm.provider | quote }} }
             - { name: COPILOT_LLM_BASE_URL, value: {{ .Values.agent.llm.baseUrl | quote }} }
             - { name: COPILOT_LLM_MODEL, value: {{ .Values.agent.llm.model | quote }} }

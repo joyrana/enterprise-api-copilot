@@ -102,7 +102,8 @@ class HttpAgentGatewayTest {
             new CopilotProperties.Agent(baseUrl, "s".repeat(40), 120, 5),
             new CopilotProperties.Approval("a".repeat(40), 600),
             "sandbox",
-            java.util.List.of("sandbox"));
+            java.util.List.of("sandbox"),
+            null);
     return new HttpAgentGateway(props, new ObjectMapper(), new TokenService(props));
   }
 

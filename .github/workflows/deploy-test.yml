@@ -35,8 +35,12 @@ jobs:
 
       - name: Compose up
         run: |
-          printf 'SANDBOX_CLIENT_SECRET=%s\nCOPILOT_SERVICE_TOKEN_KEY=s-%s\nCOPILOT_APPROVAL_KEY=a-%s\nCOPILOT_PLATFORM_TOKEN_KEY=p-%s\nGRAFANA_ADMIN_PASSWORD=%s\n' \
-            "$SANDBOX_CLIENT_SECRET" "$KEY" "$KEY" "$KEY" "$KEY" > .env
+          printf 'SANDBOX_CLIENT_SECRET=%s\nCOPILOT_PLATFORM_TOKEN_KEY=p-%s\nGRAFANA_ADMIN_PASSWORD=%s\n' \
+            "$SANDBOX_CLIENT_SECRET" "$KEY" "$KEY" > .env
+          openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out signing.pem
+          openssl pkey -in signing.pem -pubout -out signing.pub.pem
+          grep -v -- ----- signing.pem | tr -d '\n' | sed 's/^/COPILOT_SIGNING_KEY=/; s/$/\n/' >> .env
+          grep -v -- ----- signing.pub.pem | tr -d '\n' | sed 's/^/COPILOT_PLATFORM_PUBLIC_KEY=/; s/$/\n/' >> .env
           export COMPOSE_OTLP_ENDPOINT=http://jaeger:4318
           docker compose --env-file .env -f docker/docker-compose.yml --profile observability up -d --build
           curl --retry 60 --retry-delay 2 --retry-all-errors -sf http://127.0.0.1:3000/api/v1/health
@@ -79,7 +83,7 @@ jobs:
           done
           kubectl apply -f deployment/ci/postgres.yaml
           kubectl create secret generic copilot-keys \
-            --from-literal=service-token-key="s-$KEY" --from-literal=approval-key="a-$KEY" \
+            --from-file=signing-key=signing.pem --from-file=signing-public-key=signing.pub.pem \
             --from-literal=platform-token-key="p-$KEY" --from-literal=postgres-password=ci-only-not-a-secret
           kubectl rollout status deployment/postgres --timeout=120s
           helm install demo deployment/helm/enterprise-api-copilot --wait --timeout 5m \

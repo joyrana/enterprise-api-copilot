@@ -61,8 +61,7 @@ services:
       COPILOT_DOCS_DIR: sandbox/docs
       COPILOT_API_PATHS: '{"*": ["/"]}'
       COPILOT_STATE_DB: postgresql://${POSTGRES_USER:-api_copilot}:${POSTGRES_PASSWORD:-dev-only-postgres-password}@postgres:5432/${POSTGRES_DB:-api_copilot}
-      COPILOT_SERVICE_TOKEN_KEY: ${COPILOT_SERVICE_TOKEN_KEY:?run ./setup.sh or set it in .env}
-      COPILOT_APPROVAL_KEY: ${COPILOT_APPROVAL_KEY:?run ./setup.sh or set it in .env}
+      COPILOT_PLATFORM_PUBLIC_KEY: ${COPILOT_PLATFORM_PUBLIC_KEY:?run ./setup.sh or set it in .env}
       COPILOT_GATEWAY_SANDBOX_BASE_URL: http://sandbox:8090
       COPILOT_GATEWAY_SANDBOX_TOKEN_URL: http://sandbox:8090/oauth/token
       COPILOT_GATEWAY_SANDBOX_CLIENT_ID: acme-sandbox-app
@@ -103,10 +102,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-api_copilot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-postgres-password}
       COPILOT_AGENT_URL: http://agent-service:8001
-      # Shared with the agent service: service tokens and approval tokens.
       COPILOT_PLATFORM_TOKEN_KEY: ${COPILOT_PLATFORM_TOKEN_KEY:?run ./setup.sh or set it in .env}
-      COPILOT_SERVICE_TOKEN_KEY: ${COPILOT_SERVICE_TOKEN_KEY:?run ./setup.sh or set it in .env}
-      COPILOT_APPROVAL_KEY: ${COPILOT_APPROVAL_KEY:?run ./setup.sh or set it in .env}
+      # Signs service tokens and approvals; the agent service has only the public key.
+      COPILOT_SIGNING_KEY: ${COPILOT_SIGNING_KEY:?run ./setup.sh or set it in .env}
     depends_on:
       agent-service:
         condition: service_healthy

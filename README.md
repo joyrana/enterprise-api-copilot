@@ -238,7 +238,8 @@ Configuration uses environment variables (12-factor). Copy [`.env.example`](.env
 | `COPILOT_ENVIRONMENTS` / `COPILOT_WRITE_ENVIRONMENTS` | Environments the copilot may target / may write to | `sandbox` / `sandbox` |
 | `COPILOT_API_PATHS` | JSON: tenant (or `*`) to the gateway path prefixes it may publish APIs for ([guide](docs/operations/onboarding-apis.md)) | every path in local mode, otherwise none |
 | `COPILOT_SPECS_DIR` / `COPILOT_DOCS_DIR` | OpenAPI files and documentation every tenant sees | the synthetic ones in local mode, otherwise none |
-| `COPILOT_APPROVAL_KEY` | HMAC key for approval tokens (≥32 random bytes) | random per process |
+| `COPILOT_SIGNING_KEY` (platform) / `COPILOT_PLATFORM_PUBLIC_KEY` (agent) | EC P-256 key pair: the platform signs service tokens and approvals, the agent checks them ([ADR-0015](docs/adr/ADR-0015.md)) | required outside local mode |
+| `COPILOT_APPROVAL_KEY` | Local mode only: shared HMAC key for approval tokens (≥32 random bytes) | random per process |
 | `COPILOT_PLATFORM_TOKEN_KEY` / `COPILOT_SERVICE_TOKEN_KEY` | Signing keys for user and service-to-service tokens. Set them, or tokens stop working when the process restarts | random per process (local mode only) |
 | `COPILOT_STATE_DB` | SQLite path for durable runs, approvals and idempotency (required by the agent service) | unset = in-memory |
 | `COPILOT_GATEWAY_<ENV>_*` | Gateway base URL, token URL and client credentials for each environment | — |
@@ -251,7 +252,7 @@ Configuration uses environment variables (12-factor). Copy [`.env.example`](.env
 | `COPILOT_LLM_TIMEOUT_S` | Timeout for each model call | `120` |
 | `COPILOT_LLM_CONCURRENCY` / `COPILOT_LLM_QUEUE_MAX` | Model calls in flight per process (mlx-lm serves one) / runs allowed to queue before new runs get `429` + `Retry-After` | `1` for mlx, else `8` / `8` |
 | `COPILOT_LLM_TRACE_PAYLOADS` | `1` writes redacted, capped prompts/replies to a local file (`COPILOT_LLM_TRACE_FILE`) | off |
-| `COPILOT_SERVICE_TOKEN_KEY` / `COPILOT_APPROVAL_KEY` (Spring) | The Spring backend signs service and approval tokens with the same keys the agent verifies with | — |
+| `COPILOT_SERVICE_TOKEN_KEY` / `COPILOT_APPROVAL_KEY` (Spring) | Local mode without a signing key: the same values the agent has | — |
 | `COPILOT_AGENT_URL`, `COPILOT_DEV_TOKEN_ENABLED`, `COPILOT_OIDC_ISSUER_URI` (Spring) | Agent service URL · local sign-in endpoint · verify tokens against an OIDC issuer instead | `http://127.0.0.1:8001` / off / unset |
 | `COPILOT_JUDGE_PROVIDER` / `COPILOT_JUDGE_MODEL` | Opt-in LLM judge for evaluations | off |
 

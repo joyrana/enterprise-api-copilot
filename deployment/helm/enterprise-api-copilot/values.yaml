@@ -9,8 +9,9 @@ image:
 imagePullSecrets: []
 
 # A Secret you create (or an operator syncs) with these keys. The chart never holds secrets.
-#   service-token-key   >= 32 random bytes: platform -> agent authentication
-#   approval-key        >= 32 random bytes: signs approvals
+#   signing-key         EC P-256 private key (PEM): the platform signs service tokens and
+#                       approvals with it. Only the backend pods get it.
+#   signing-public-key  its public key (PEM); during a rotation, the old and the new one
 #   postgres-password
 #   platform-token-key  >= 32 random bytes: only with auth.local (development)
 existingSecret: ""
