@@ -331,6 +331,14 @@ class SkillRuntime:
         result = await self._execute(skill, validated, ctx, started, act)
         return result, {"outcome": "succeeded" if result.ok else "failed"}
 
+    async def write_status(self, tenant_id: str, key: str) -> WriteStatus | None:
+        """What the ledger knows about a write (None: it was never started)."""
+        return await self._idempotency.status(tenant_id, key)
+
+    async def mark_write_unknown(self, tenant_id: str, key: str) -> None:
+        """The process executing this write is gone: nobody will learn its outcome."""
+        await self._idempotency.finish(tenant_id, key, WriteStatus.UNKNOWN)
+
     async def close_unknown_write(self, tenant_id: str, key: str) -> None:
         """A person checked the upstream (or accepts the doubt): stop blocking new requests."""
         await self._idempotency.finish(tenant_id, key, WriteStatus.CLOSED)

@@ -54,6 +54,10 @@ class MLXServerProvider:
         # None = not probed yet. ``response_format`` is only sent when the server honours it.
         self.honours_response_format: bool | None = None
 
+    async def ping(self) -> bool:
+        async with httpx.AsyncClient(timeout=2, transport=self._transport) as client:
+            return (await client.get(f"{self._base}/v1/models")).status_code == 200
+
     async def probe_structured_output(self) -> bool:
         """Does the server enforce ``response_format``? (mlx-lm 0.29 does not.)
 

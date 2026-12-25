@@ -82,7 +82,8 @@ from ai.models.observe import drain_queue_wait, llm_scope
 from ai.telemetry import Telemetry
 from skills.runtime.contracts import InvocationContext, Principal, SkillResult
 from skills.runtime.errors import SkillErrorCode
-from skills.runtime.redaction import redact, redact_text
+from skills.runtime.idempotency import UNRESOLVED, WriteStatus
+from skills.runtime.redaction import REDACTED, redact, redact_text
 from skills.runtime.runtime import SkillRuntime
 
 _UPSTREAM_HINTS = {
@@ -124,6 +125,8 @@ class CheckpointStore(Protocol):
 
     def load(self, run_id: str) -> RunState | None: ...
 
+    def delete(self, run_id: str) -> None: ...
+
     def list_runs(
         self, tenant_id: str, *, status: str | None = None, limit: int = 1000
     ) -> list[RunState]:
@@ -161,6 +164,9 @@ class InMemoryCheckpointStore:
         raw = self._states.get(run_id)
         return RunState.model_validate_json(raw) if raw else None
 
+    def delete(self, run_id: str) -> None:
+        self._states.pop(run_id, None)
+
     def list_runs(
         self, tenant_id: str, *, status: str | None = None, limit: int = 1000
     ) -> list[RunState]:
@@ -192,6 +198,9 @@ class FileCheckpointStore:
             if path.exists()
             else None
         )
+
+    def delete(self, run_id: str) -> None:
+        self._path(run_id).unlink(missing_ok=True)
 
     def list_runs(
         self, tenant_id: str, *, status: str | None = None, limit: int = 1000
@@ -487,6 +496,66 @@ class Orchestrator:
         await self._respond(state)
         self.checkpoints.save(state)
         return state
+
+    async def recover(self, state: RunState) -> bool:
+        """Settle a run whose process died. Returns True when it should simply run again.
+
+        The caller holds the run's lease. The write ledger decides what may be claimed about
+        side effects: only it was written before the request went out.
+        """
+        state.settled = False
+        start_segment(state)
+        pending = state.pending_approval
+        if pending is not None:
+            tenant, key = state.principal.tenant_id, state.idempotency_keys[pending.step_id]
+            written = await self.runtime.write_status(tenant, key)
+            if written is WriteStatus.DONE:
+                # Executed and recorded; only the rest of the run is missing. Resuming replays
+                # the stored result, so the token is never looked at.
+                state.status = RunStatus.AWAITING_APPROVAL
+                self.checkpoints.save(state)
+                await self.resume(state.run_id, approval_token="replayed")  # noqa: S106
+                return False
+            if written in UNRESOLVED:
+                await self.runtime.mark_write_unknown(tenant, key)
+                state.status = RunStatus.OUTCOME_UNKNOWN
+                state.message = (
+                    f"{pending.summary}: the service stopped while this was being executed. It "
+                    "may already have happened, so do not start it again. Check the API, then "
+                    "approve to resend the identical request or reject to close this run."
+                )
+            else:
+                state.status = RunStatus.AWAITING_APPROVAL
+                state.message = (
+                    f"Approval required: {pending.summary} (the service restarted before the "
+                    "approved action was sent; nothing was executed)"
+                )
+        elif self._side_effect_executed(state):
+            self._compose(state)
+            draft = state.message.strip()
+            state.status = RunStatus.COMPLETED
+            state.message = (
+                "The action succeeded, but the service restarted before the summary was "
+                "written." + (f"\n\n{draft}" if draft else "")
+            )
+        elif (
+            state.intent is None
+            and REDACTED not in state.query
+            and not any(e.kind == "restarted" for e in state.events)
+        ):
+            state.events.append(RunEvent(kind="restarted"))
+            self.checkpoints.save(state)
+            return True
+        else:
+            state.status = RunStatus.FAILED
+            state.message = (
+                "The service restarted while this run was in progress. Nothing was changed; "
+                "please ask again."
+            )
+        state.ui, _ = build_components(state, None)
+        state.events.append(RunEvent(kind="recovered", detail={"status": state.status.value}))
+        self._record_model_calls(state, [])
+        return False
 
     @staticmethod
     def awaiting_clarification(state: RunState) -> bool:

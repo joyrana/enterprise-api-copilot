@@ -19,7 +19,13 @@ import asyncio
 import time
 from collections import OrderedDict, deque
 
-from ai.models.base import ModelProvider, ModelRequest, ModelResponse, ModelUnavailableError
+from ai.models.base import (
+    ModelProvider,
+    ModelRequest,
+    ModelResponse,
+    ModelUnavailableError,
+    model_reachable,
+)
 from ai.models.observe import current_tenant, record_queue_wait
 
 
@@ -111,6 +117,9 @@ class LimitedProvider:
     def __init__(self, inner: ModelProvider, limiter: FairLimiter) -> None:
         self.inner, self.limiter = inner, limiter
         self.name, self.model = inner.name, inner.model
+
+    async def ping(self) -> bool:
+        return await model_reachable(self.inner)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         waited = await self.limiter.acquire(current_tenant(), admit=request.task == "intent")
