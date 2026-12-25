@@ -72,8 +72,17 @@ def test_open_streams_do_not_block_other_requests() -> None:
                         return text
 
                 followers = [asyncio.create_task(follow()) for _ in range(STREAMS)]
-                for _ in range(STREAMS):  # every stream delivers while all the others are open
-                    await asyncio.wait_for(started.acquire(), 30)
+                delivered = 0  # every stream delivers while all the others are open
+                while delivered < STREAMS:
+                    waiting = asyncio.ensure_future(started.acquire())
+                    done, _ = await asyncio.wait(
+                        [waiting, *followers], timeout=30, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    for ended in done - {waiting}:
+                        pytest.fail(f"after {delivered} streams: {ended.exception()!r}")
+                    if waiting not in done:
+                        pytest.fail(f"only {delivered} of {STREAMS} streams delivered anything")
+                    delivered += 1
                 before = time.perf_counter()
                 answer = await http.get("/api/v1/runs/run_0123456789abcdef")
                 assert answer.status_code == 200 and time.perf_counter() - before < 2
