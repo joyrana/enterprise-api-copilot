@@ -78,7 +78,9 @@ async def test_a_host_with_an_unreachable_address_is_tried_at_the_next() -> None
     assert len(seen) == 1
 
 
-async def test_tls_checks_the_certificate_against_the_name(tmp_path: Path) -> None:
+async def test_tls_checks_the_certificate_against_the_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     key, cert = tmp_path / "key.pem", tmp_path / "cert.pem"
     subprocess.run(
         (
@@ -90,15 +92,15 @@ async def test_tls_checks_the_certificate_against_the_name(tmp_path: Path) -> No
     )
     server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     server.load_cert_chain(cert, key)
-    trust = ssl.create_default_context(cafile=str(cert))
     async with serving(recorder([]), server) as port:
 
         async def status(host: str) -> int:
-            client = SafeHttpClient(
-                policy(host, port), resolver=answering("127.0.0.1"), ssl_context=trust
-            )
+            client = SafeHttpClient(policy(host, port), resolver=answering("127.0.0.1"))
             return (await client.request("GET", f"https://{host}:{port}/")).status_code
 
+        with pytest.raises(SkillError):  # a private CA nobody trusts yet
+            await status("api.invalid")
+        monkeypatch.setenv("SSL_CERT_FILE", str(cert))
         assert await status("api.invalid") == 200
         with pytest.raises(SkillError) as info:
             await status("other.invalid")

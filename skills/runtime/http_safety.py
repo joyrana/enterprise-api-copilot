@@ -18,12 +18,14 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import os
 import socket
 import ssl
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+import certifi
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -153,12 +155,13 @@ class SafeHttpClient:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         resolver: Resolver = system_resolver,
-        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         self._policy = policy
         self._transport = transport
         self._resolver = resolver
-        self._ssl = ssl_context  # loading the CA bundle takes ~10 ms: once, not per request
+        self._ssl: ssl.SSLContext | None = (
+            None  # loading the CA bundle takes ~10 ms: once, not per request
+        )
 
     @property
     def policy(self) -> OutboundPolicy:
@@ -166,7 +169,9 @@ class SafeHttpClient:
 
     def _client(self) -> httpx.AsyncClient:
         if self._ssl is None:
-            self._ssl = httpx.create_ssl_context(trust_env=self._policy.use_env_proxy)
+            # SSL_CERT_FILE: a bundle that also has the private CA of an internal gateway.
+            bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
+            self._ssl = ssl.create_default_context(cafile=bundle)
         return httpx.AsyncClient(
             transport=self._transport,
             verify=self._ssl,
