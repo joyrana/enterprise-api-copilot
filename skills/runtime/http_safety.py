@@ -19,6 +19,7 @@ import asyncio
 import ipaddress
 import json
 import socket
+import ssl
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
@@ -72,9 +73,14 @@ def _blocked(message: str) -> SkillError:
     return SkillError(SkillErrorCode.DESTINATION_BLOCKED, message)
 
 
-async def validate_destination(
+async def resolve_destination(
     url: str, policy: OutboundPolicy, resolver: Resolver = system_resolver
-) -> httpx.URL:
+) -> tuple[httpx.URL, list[str]]:
+    """The checked URL and the checked addresses of its host.
+
+    Connect to one of these addresses, not to the name: a second lookup could answer with an
+    address that was never checked (DNS rebinding).
+    """
     try:
         parsed = httpx.URL(url)
     except (httpx.InvalidURL, ValueError) as exc:
@@ -101,13 +107,20 @@ async def validate_destination(
         raise SkillError(SkillErrorCode.UPSTREAM_UNAVAILABLE, f"cannot resolve '{host}'") from exc
     if not addresses:
         raise SkillError(SkillErrorCode.UPSTREAM_UNAVAILABLE, f"cannot resolve '{host}'")
-    for raw in addresses:
-        ip = ipaddress.ip_address(raw.split("%", 1)[0])
+    checked = [raw.split("%", 1)[0] for raw in addresses]
+    for raw in checked:
+        ip = ipaddress.ip_address(raw)
         if ip in _METADATA_ADDRESSES:
             raise _blocked("cloud metadata endpoints are never reachable")
         if not ip.is_global and host not in policy.private_network_hosts:
             raise _blocked(f"host '{host}' resolves to a non-public address")
-    return parsed
+    return parsed, checked
+
+
+async def validate_destination(
+    url: str, policy: OutboundPolicy, resolver: Resolver = system_resolver
+) -> httpx.URL:
+    return (await resolve_destination(url, policy, resolver))[0]
 
 
 class SafeResponse(BaseModel):
@@ -122,6 +135,17 @@ class SafeResponse(BaseModel):
         return self.headers.get("x-correlation-id") or self.headers.get("x-request-id")
 
 
+class _Progress:
+    """Whether any part of the request may have left this process (httpcore trace events)."""
+
+    def __init__(self, *, sent: bool = False) -> None:
+        self.sent = sent
+
+    async def trace(self, event: str, _info: Mapping[str, Any]) -> None:
+        if event.endswith("send_request_headers.started"):
+            self.sent = True
+
+
 class SafeHttpClient:
     def __init__(
         self,
@@ -129,14 +153,27 @@ class SafeHttpClient:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         resolver: Resolver = system_resolver,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         self._policy = policy
         self._transport = transport
         self._resolver = resolver
+        self._ssl = ssl_context  # loading the CA bundle takes ~10 ms: once, not per request
 
     @property
     def policy(self) -> OutboundPolicy:
         return self._policy
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._ssl is None:
+            self._ssl = httpx.create_ssl_context(trust_env=self._policy.use_env_proxy)
+        return httpx.AsyncClient(
+            transport=self._transport,
+            verify=self._ssl,
+            timeout=self._policy.timeout_s,
+            follow_redirects=False,
+            trust_env=self._policy.use_env_proxy,
+        )
 
     async def request(
         self,
@@ -148,48 +185,27 @@ class SafeHttpClient:
         json_body: Any = None,
         form: Mapping[str, str] | None = None,
     ) -> SafeResponse:
-        target = await validate_destination(url, self._policy, self._resolver)
+        """One request, bounded by ``timeout_s`` from the lookup to the last byte."""
         started = time.perf_counter()
+        progress = _Progress(sent=self._transport is not None)
         try:
-            async with httpx.AsyncClient(
-                transport=self._transport,
-                timeout=self._policy.timeout_s,
-                follow_redirects=False,
-                trust_env=self._policy.use_env_proxy,
-            ) as client:
-                async with client.stream(
-                    method.upper(),
-                    target,
+            async with asyncio.timeout(self._policy.timeout_s):
+                status, resp_headers, raw = await self._send(
+                    progress,
+                    method,
+                    url,
                     headers=dict(headers or {}),
-                    params=dict(params or {}),
+                    params=dict(params) if params else None,  # {} would drop the URL's query
                     json=json_body,
                     data=dict(form) if form is not None else None,
-                ) as response:
-                    chunks: list[bytes] = []
-                    total = 0
-                    async for chunk in response.aiter_bytes():
-                        total += len(chunk)
-                        if total > self._policy.max_response_bytes:
-                            raise SkillError(
-                                SkillErrorCode.RESPONSE_TOO_LARGE,
-                                f"response exceeded {self._policy.max_response_bytes} bytes",
-                                maybe_executed=True,
-                            )
-                        chunks.append(chunk)
-                    raw = b"".join(chunks)
-                    status = response.status_code
-                    resp_headers = {
-                        k.lower(): v
-                        for k, v in response.headers.items()
-                        if k.lower() in RESPONSE_HEADER_ALLOWLIST
-                    }
+                )
         except (httpx.ConnectTimeout, httpx.PoolTimeout) as exc:  # nothing was sent
             raise SkillError(SkillErrorCode.TIMEOUT, "upstream connection timed out") from exc
         except httpx.ConnectError as exc:  # nothing was sent
             raise SkillError(SkillErrorCode.UPSTREAM_UNAVAILABLE, "upstream unreachable") from exc
-        except httpx.TimeoutException as exc:
+        except (httpx.TimeoutException, TimeoutError) as exc:
             raise SkillError(
-                SkillErrorCode.TIMEOUT, "upstream request timed out", maybe_executed=True
+                SkillErrorCode.TIMEOUT, "upstream request timed out", maybe_executed=progress.sent
             ) from exc
         except httpx.TransportError as exc:
             raise SkillError(
@@ -213,3 +229,55 @@ class SafeHttpClient:
             body_bytes=len(raw),
             elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
         )
+
+    async def _send(
+        self, progress: _Progress, method: str, url: str, *, headers: dict[str, str], **content: Any
+    ) -> tuple[int, dict[str, str], bytes]:
+        target, addresses = await resolve_destination(url, self._policy, self._resolver)
+        async with self._client() as client:
+            if self._transport is not None or self._policy.use_env_proxy:
+                # A proxy looks the name up itself: it has to enforce the address rules then.
+                return await self._exchange(client, method, target, headers, {}, content)
+            pinned = {**headers, "Host": target.netloc.decode("ascii")}
+            # TLS still verifies the certificate against the name, not the address.
+            extensions = {"trace": progress.trace, "sni_hostname": target.host}
+            for address in addresses[:-1]:
+                try:
+                    return await self._exchange(
+                        client, method, target.copy_with(host=address), pinned, extensions, content
+                    )
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    continue  # nothing was sent: try the next address of the host
+            return await self._exchange(
+                client, method, target.copy_with(host=addresses[-1]), pinned, extensions, content
+            )
+
+    async def _exchange(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        target: httpx.URL,
+        headers: dict[str, str],
+        extensions: dict[str, Any],
+        content: dict[str, Any],
+    ) -> tuple[int, dict[str, str], bytes]:
+        async with client.stream(
+            method.upper(), target, headers=headers, extensions=extensions, **content
+        ) as response:
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in response.aiter_bytes():
+                total += len(chunk)
+                if total > self._policy.max_response_bytes:
+                    raise SkillError(
+                        SkillErrorCode.RESPONSE_TOO_LARGE,
+                        f"response exceeded {self._policy.max_response_bytes} bytes",
+                        maybe_executed=True,
+                    )
+                chunks.append(chunk)
+            allowed = {
+                k.lower(): v
+                for k, v in response.headers.items()
+                if k.lower() in RESPONSE_HEADER_ALLOWLIST
+            }
+            return response.status_code, allowed, b"".join(chunks)

@@ -48,6 +48,7 @@ paths:
             application/json:
               schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecList"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
   /internal/v1/api-specs/{apiId}:
     get:
@@ -62,6 +63,7 @@ paths:
             application/json:
               schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecRevisions"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
     put:
@@ -86,6 +88,7 @@ paths:
               schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecReport"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "411": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
@@ -101,6 +104,7 @@ paths:
             application/json:
               schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecRemoved"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /internal/v1/api-specs/{apiId}/restore:
@@ -122,6 +126,7 @@ paths:
               schema: {$ref: "./platform-api.yaml#/components/schemas/ApiSpecRevisions"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /internal/v1/audit:
@@ -140,6 +145,7 @@ paths:
               schema: {$ref: "./platform-api.yaml#/components/schemas/AuditPage"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
   /internal/v1/runs:
     get:
@@ -150,6 +156,7 @@ paths:
       responses:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: Runs of the caller's tenant, newest first
           content:
@@ -187,6 +194,7 @@ paths:
               schema: {$ref: "./platform-api.yaml#/components/schemas/Run"}
         "404": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "202":
           description: Accepted (mode=async); the run is RUNNING
           content:
@@ -204,6 +212,7 @@ paths:
       operationId: agentListSkills
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: Registered skills
           content:
@@ -224,6 +233,7 @@ paths:
       responses:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: Ranked operations
           content:
@@ -242,6 +252,7 @@ paths:
         - {name: operationId, in: path, required: true, schema: {type: string, maxLength: 200}}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: Operation contract
           content:
@@ -253,6 +264,7 @@ paths:
       operationId: agentCreateConversation
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "201":
           description: An empty conversation for the caller's tenant
           content:
@@ -265,6 +277,7 @@ paths:
         - {name: conversationId, in: path, required: true, schema: {type: string, pattern: "^conv_[0-9a-f]{16}$"}}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: The conversation and its runs, oldest first
           content:
@@ -289,6 +302,7 @@ paths:
       responses:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
         "200":
           description: Rejected
@@ -306,6 +320,7 @@ paths:
         - {name: Last-Event-ID, in: header, schema: {type: integer, minimum: 0}}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: Server-Sent Events, as in the platform API
           content:
@@ -319,6 +334,7 @@ paths:
         - {name: runId, in: path, required: true, schema: {type: string, pattern: "^run_[0-9a-f]{16}$"}}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: Run state
           content:
@@ -343,6 +359,7 @@ paths:
       responses:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
         "200":
           description: The run after continuing with the answer
@@ -371,6 +388,7 @@ paths:
       responses:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
         "200":
           description: Resumed run state

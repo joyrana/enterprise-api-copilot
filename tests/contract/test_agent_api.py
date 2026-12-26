@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -284,3 +285,18 @@ def test_readiness_follows_the_database(tmp_path: Path) -> None:
 
 def test_every_documented_operation_was_exercised() -> None:
     assert CONTRACT.operations() - CONTRACT.covered == set()
+
+
+def test_a_database_failure_is_a_retryable_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    services = build_harness().services
+    store = SqlRuntimeStore.sqlite(":memory:")
+    app = create_agent_app(services, service_key=SERVICE_KEY, store=store)
+
+    def locked(*_: object, **__: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    with TestClient(app) as client:
+        monkeypatch.setattr(store, "list_runs", locked)
+        response = call(client, "GET", "/internal/v1/runs", svc(ALICE))
+    assert response.status_code == 503 and response.headers["Retry-After"] == "5"
+    assert response.json()["code"] == "STATE_UNAVAILABLE"

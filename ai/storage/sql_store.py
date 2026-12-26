@@ -23,6 +23,7 @@ import asyncio
 import logging
 import re
 import sqlite3
+import sys
 import threading
 import time
 import uuid
@@ -335,6 +336,18 @@ class _SqliteDatabase:
 
 
 _SCHEMA_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+# A blocked statement or a silent network must fail, not hold the service: every request, the
+# health check included, waits for the database call in front of it.
+_SESSION_LIMITS = (
+    "-c statement_timeout=10s -c lock_timeout=5s -c idle_in_transaction_session_timeout=30s"
+)
+_NETWORK_LIMITS: dict[str, Any] = {
+    "connect_timeout": 5,
+    "keepalives_idle": 10,
+    "keepalives_interval": 5,
+    "keepalives_count": 3,
+    "tcp_user_timeout": 15_000,  # ms until unacknowledged data ends the connection
+}
 _MIGRATION_LOCK = 7_305_519_283_401  # arbitrary key of pg_advisory_xact_lock
 
 
@@ -352,12 +365,19 @@ class _PostgresDatabase:
             min_size=1,
             max_size=max_connections,
             timeout=10,
-            kwargs={"options": f"-c search_path={schema}", "application_name": "copilot-agent"},
+            kwargs={
+                "options": f"-c search_path={schema} {_SESSION_LIMITS}",
+                "application_name": "copilot-agent",
+                **_NETWORK_LIMITS,
+            },
             check=ConnectionPool.check_connection,  # replace connections a failover has cut
             open=False,
         )
         self._pool.open(wait=True, timeout=30)
         with self.transaction() as cur:
+            # A migration may take long, and so may waiting for another replica's migration.
+            cur.execute("SET LOCAL statement_timeout = '10min'")
+            cur.execute("SET LOCAL lock_timeout = '10min'")
             cur.execute("SELECT pg_advisory_xact_lock(%s)", (_MIGRATION_LOCK,))
             cur.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
             apply_migrations(cur, "postgres")
@@ -371,6 +391,14 @@ class _PostgresDatabase:
 
     def close(self) -> None:
         self._pool.close()
+
+
+def database_unavailable(exc: Exception) -> bool:
+    """The database is down, locked or too slow: nothing is wrong with the request."""
+    if isinstance(exc, sqlite3.OperationalError):
+        return True
+    psycopg = sys.modules.get("psycopg")  # only imported when PostgreSQL is used
+    return psycopg is not None and isinstance(exc, psycopg.OperationalError)
 
 
 class SqlRuntimeStore:
@@ -457,6 +485,8 @@ class SqlRuntimeStore:
         cutoff = self._clock() - older_than_s
         counts: dict[str, int] = {}
         with self._tx() as cur:
+            if self._dialect is POSTGRES:
+                cur.execute("SET LOCAL statement_timeout = '10min'")
             for name in PURGES:
                 where = STATEMENTS[name]
                 table = where.split()[2]

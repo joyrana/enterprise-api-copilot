@@ -13,13 +13,17 @@ spring:
       fail-on-unknown-properties: true
 
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:api_copilot}?sslmode=${POSTGRES_SSLMODE:prefer}
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:api_copilot}?sslmode=${POSTGRES_SSLMODE:prefer}&connectTimeout=5&socketTimeout=60&tcpKeepAlive=true&ApplicationName=copilot-platform
     username: ${POSTGRES_USER:api_copilot}
     password: ${POSTGRES_PASSWORD:}
     hikari:
       pool-name: CopilotHikariPool
       maximum-pool-size: 10
       connection-timeout: 10000
+
+  jdbc:
+    template:
+      query-timeout: 10s # requests only; migrations may take longer
 
   flyway:
     enabled: true

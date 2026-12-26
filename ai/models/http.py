@@ -95,8 +95,10 @@ class HttpModelClient:
         for attempt in range(MAX_RETRIES + 1):
             wait = min(MAX_WAIT_S, 2.0**attempt) * random.uniform(0.5, 1.0)  # noqa: S311 - jitter
             try:
-                response = await self._client().post(f"{self.base}{path}", json=body)
-            except httpx.TimeoutException as exc:
+                # httpx limits each read; a server that keeps trickling bytes would never end.
+                async with asyncio.timeout(self._timeout.read):
+                    response = await self._client().post(f"{self.base}{path}", json=body)
+            except (httpx.TimeoutException, TimeoutError) as exc:
                 if not isinstance(exc, httpx.ConnectTimeout) or attempt == MAX_RETRIES:
                     raise ModelUnavailableError(f"{self.label} did not answer in time") from exc
             except httpx.HTTPError as exc:
