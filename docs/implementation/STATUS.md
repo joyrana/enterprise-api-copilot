@@ -28,8 +28,9 @@ Each row is one pull request, stacked on the one above it.
 
 - **Not run against the real thing:** a live Apigee organisation, the Claude and OpenAI-compatible
   adapters with a real key, publishing and signing a release (needs a tag).
-- **Not measured with a live model:** the intent prompt for tenants with their own APIs, and
-  everything since the last live evaluation on 2026-11-24. `evals-live.yml` runs nightly once merged.
+- **Not measured with a live model:** the intent prompt for tenants with their own APIs.
+  The bundled APIs were measured on 2026-12-25 and equal the baseline
+  ([evaluation](../evaluation/README.md)).
 - One gateway credential per environment, shared by all tenants. Path prefixes separate them.
 - DNS rebinding between the address check and the connection: limit egress in the network too.
 - The platform exports no spans of its own; it passes the trace on to the agent.

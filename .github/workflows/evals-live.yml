@@ -37,21 +37,32 @@ jobs:
       - name: Install
         run: |
           pip install -e ".[dev]"
-          pip install "mlx-lm==0.29.1"
+          # The libraries mlx-lm 0.29.1 was released with. It allows newer ones, but transformers 5
+          # crashes its generation thread, and every request then waits forever.
+          pip install "mlx-lm==0.29.1" "mlx==0.29.4" "transformers==4.57.6"
       - name: Start the model server
         run: |
           nohup mlx_lm.server --model "$MODEL" --port 8000 > mlx.log 2>&1 &
-          for i in $(seq 1 120); do
-            curl -sf http://127.0.0.1:8000/v1/models >/dev/null && exit 0
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8000/v1/models >/dev/null && break
             sleep 5
           done
-          echo "model server did not become ready" >&2
-          cat mlx.log >&2
-          exit 1
+          # The server is up before it can answer: it loads the model with the first request.
+          if ! curl -sSf -m 300 http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/json' \
+            -d "{\"model\": \"$MODEL\", \"max_tokens\": 8, \"messages\": [{\"role\": \"user\", \"content\": \"Say hello.\"}]}"; then
+            echo "the model server gave no answer" >&2
+            exit 1
+          fi
+      - name: Model server log and versions
+        if: always()
+        run: |
+          pip list 2>/dev/null | grep -iE "^(mlx|transformers|tokenizers|numpy|huggingface)" || true
+          sysctl -n machdep.cpu.brand_string hw.memsize
+          tail -n 80 mlx.log
       - name: Live evaluation
         run: >-
           python -m evals agent-llm --live --model "$MODEL"
-          --baseline docs/evaluation/agent_llm_baseline.json
+          --baseline docs/evaluation/agent_llm_baseline.json --no-latency-gate
           --out evals/reports/agent-llm-live
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()

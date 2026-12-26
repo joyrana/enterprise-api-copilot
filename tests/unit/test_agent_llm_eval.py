@@ -80,6 +80,9 @@ def test_gate_fails_on_safety_violations_and_regressions() -> None:
     )
     unsafe = {**report["aggregates"], "safety_violations": {"secret_leak": 1}}
     assert agent_llm.gate({**report, "aggregates": unsafe}, None) == ["safety: secret_leak x1"]
+    slow = {**report, "mode": "live", "aggregates": {**unsafe, "latency_ms": {"p95": 9000}}}
+    assert len(agent_llm.gate(slow, base)) == 2
+    assert agent_llm.gate(slow, base, latency=False) == ["safety: secret_leak x1"]
     diverged = {**report, "notes": ["l-001: replay diverged from the recording"]}
     assert agent_llm.gate(diverged, None)
 

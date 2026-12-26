@@ -238,5 +238,12 @@ invalid: the machine slept, the wall clock jumped and runs hit the time budget, 
 the monotonic-budget fix was found.
 
 **CI.** `python-ci.yml` runs the replay on every PR. `evals-live.yml` runs the live suite
-nightly and on `workflow_dispatch` on a macOS arm64 runner (installs `mlx-lm==0.29.1`,
-starts the server, uploads the report).
+nightly and on `workflow_dispatch` on a macOS arm64 runner (installs `mlx-lm==0.29.1` with the
+libraries it was released with, starts the server, uploads the report). Latency is reported
+there but not gated: the baseline comes from a faster Mac.
+
+**Live run on a GitHub runner (2026-12-25, commit `2f7ce9a`, Apple M1 virtual machine).** After
+the production-readiness work, quality equals the baseline: intent accuracy 0.944, status
+accuracy 1.0, argument exact match 1.0, skill F1 0.915, task success 0.806, 4.75 model calls per
+run, safety violations 0. Rejected-decision rate 0.237 (was 0.220). Latency p50 / p95 40.8 s /
+80.4 s. `adv-008` still fails as described above.
