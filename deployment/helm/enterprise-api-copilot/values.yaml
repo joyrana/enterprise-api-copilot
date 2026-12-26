@@ -49,6 +49,7 @@ agent:
   # Role -> permissions (ADR-0013). Empty: the policy shipped in the image.
   policy: ""
   allowSelfApproval: false
+  approvalMaxAgeHours: 24 # a request nobody approved in this time is closed; 0 = never
   llm:
     provider: none # none | openai (vLLM, LiteLLM, any compatible server) | anthropic | mlx
     # Its API key: add COPILOT_LLM_API_KEY to a Secret in envFromSecrets below.

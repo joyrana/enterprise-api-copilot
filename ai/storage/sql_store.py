@@ -208,6 +208,10 @@ STATEMENTS: dict[str, str] = {
         "SELECT run_id FROM runtime_runs WHERE status = 'RUNNING' AND (lease_until <= ? "
         "OR (lease_until IS NULL AND updated_at <= ?)) ORDER BY updated_at LIMIT ?"
     ),
+    "undecided_runs": (
+        "SELECT run_id FROM runtime_runs WHERE status = 'AWAITING_APPROVAL' AND updated_at <= ? "
+        "ORDER BY updated_at LIMIT ?"
+    ),
     "open_runs": (
         "SELECT status, COUNT(*) FROM runtime_runs WHERE status IN "
         "('RUNNING', 'AWAITING_APPROVAL', 'NEEDS_CLARIFICATION', 'OUTCOME_UNKNOWN') "
@@ -435,6 +439,10 @@ class SqlRuntimeStore:
         now = self._clock()
         rows = self._query(STATEMENTS["abandoned_runs"], (now, now - grace_s, limit))
         return [row[0] for row in rows]
+
+    def undecided_runs(self, before: float, limit: int = 50) -> list[str]:
+        """Runs waiting for an approver since ``before`` or longer."""
+        return [row[0] for row in self._query(STATEMENTS["undecided_runs"], (before, limit))]
 
     def open_runs(self) -> dict[str, int]:
         """How many runs are unfinished, by status (all tenants, for monitoring)."""

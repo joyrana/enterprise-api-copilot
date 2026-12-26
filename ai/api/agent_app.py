@@ -101,6 +101,7 @@ def create_agent_app(
         store,
         policy=services.policy,
         limits=services.limits,
+        approval_max_age_s=services.settings.approval_max_age_hours * 3600,
     )
     specs = SpecRegistry(services)
     watch(

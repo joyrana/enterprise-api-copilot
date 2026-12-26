@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -58,7 +59,7 @@ def lossy(h: Harness, **kw: float) -> LossyTransport:
     return transport
 
 
-def service(h: Harness, store: SqlRuntimeStore) -> RunService:
+def service(h: Harness, store: SqlRuntimeStore, **kw: Any) -> RunService:
     """An agent process of its own over the shared database."""
     base = h.services.runtime
     runtime = SkillRuntime(
@@ -71,7 +72,7 @@ def service(h: Harness, store: SqlRuntimeStore) -> RunService:
         audit_sink=base._audit,
     )
     approvals = ApprovalService(h.services.approval_signer, LocalPolicyEngine())
-    return RunService(Orchestrator(runtime, checkpoints=store), store, approvals)
+    return RunService(Orchestrator(runtime, checkpoints=store), store, approvals, **kw)
 
 
 def payments(h: Harness) -> int:
