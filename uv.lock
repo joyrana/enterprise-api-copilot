@@ -329,6 +329,7 @@ name = "enterprise-api-copilot-ai"
 version = "0.2.0.dev0"
 source = { editable = "." }
 dependencies = [
+    { name = "certifi" },
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "mcp" },
@@ -371,6 +372,7 @@ telemetry = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=1.0,<2" },
+    { name = "certifi", specifier = ">=2024.7" },
     { name = "debugpy", marker = "extra == 'dev'", specifier = ">=1.8,<2" },
     { name = "fastapi", marker = "extra == 'orchestration'", specifier = ">=0.120,<1" },
     { name = "httpx", specifier = ">=0.28,<0.29" },

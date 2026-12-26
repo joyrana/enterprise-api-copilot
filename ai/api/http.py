@@ -30,6 +30,7 @@ from ai.api.runs import (
 from ai.metrics import HTTP, REFUSED
 from ai.models.limiter import ModelBusyError
 from ai.storage.limits import QuotaExceededError
+from ai.storage.sql_store import database_unavailable
 from ai.telemetry import parse_traceparent, trace_scope
 from skills.runtime.contracts import Principal
 
@@ -149,6 +150,12 @@ def endpoint(
                 request.url.path,
                 type(exc).__name__,
             )
+            if database_unavailable(exc):
+                down = error(
+                    request, rid, 503, "STATE_UNAVAILABLE", "The run store is unavailable."
+                )
+                down.headers["Retry-After"] = "5"
+                return down
             return error(request, rid, 500, "INTERNAL_ERROR", "An unexpected error occurred.")
         response.headers["X-Request-Id"] = rid
         return response

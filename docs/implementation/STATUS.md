@@ -32,7 +32,8 @@ Each row is one pull request, stacked on the one above it.
   The bundled APIs were measured on 2026-12-25 and equal the baseline
   ([evaluation](../evaluation/README.md)).
 - One gateway credential per environment, shared by all tenants. Path prefixes separate them.
-- DNS rebinding between the address check and the connection: limit egress in the network too.
+- Behind an outbound proxy (`use_env_proxy`) the proxy resolves names, so it has to enforce the
+  address rules. Without one, connections go to the address that was checked.
 - The platform exports no spans of its own; it passes the trace on to the agent.
 - Documentation for `docs.search` is read from files at start-up; tenants cannot upload it.
 - No accessibility tests for the web app, no load test of the deployed stack beyond the streams.

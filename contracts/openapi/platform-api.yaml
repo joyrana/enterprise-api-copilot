@@ -65,6 +65,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Me"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/skills:
     get:
       operationId: listSkills
@@ -81,6 +82,7 @@ paths:
                     type: array
                     items: {$ref: "#/components/schemas/Skill"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/apis/search:
     get:
       operationId: searchApis
@@ -101,6 +103,7 @@ paths:
                     items: {$ref: "#/components/schemas/ApiSearchHit"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/apis/{operationId}:
     get:
       operationId: describeApi
@@ -108,6 +111,7 @@ paths:
         - {name: operationId, in: path, required: true, schema: {type: string, maxLength: 200}}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: Operation contract
           content:
@@ -125,6 +129,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ApiSpecList"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
   /api/v1/api-specs/{apiId}:
     get:
@@ -139,6 +144,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ApiSpecRevisions"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
     put:
@@ -163,6 +169,7 @@ paths:
               schema: {$ref: "#/components/schemas/ApiSpecReport"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "411": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
@@ -178,6 +185,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ApiSpecRemoved"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /api/v1/api-specs/{apiId}/restore:
@@ -199,6 +207,7 @@ paths:
               schema: {$ref: "#/components/schemas/ApiSpecRevisions"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /api/v1/audit:
@@ -217,6 +226,7 @@ paths:
               schema: {$ref: "#/components/schemas/AuditPage"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
   /api/v1/runs:
     get:
@@ -238,6 +248,7 @@ paths:
                     items: {$ref: "#/components/schemas/Run"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
     post:
       operationId: createRun
       description: Runs the request. mode=sync (default) returns 201 when the run completes or pauses; mode=async returns 202 with the run in RUNNING state and executes it in the background (follow it with GET /runs/{runId}/events or GET /runs/{runId}). A full model queue (MODEL_BUSY), too many runs in a minute (RATE_LIMITED) or a spent model budget (TOKEN_BUDGET_EXHAUSTED) yield 429 with Retry-After and create no run.
@@ -258,6 +269,7 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "202":
           description: Accepted (mode=async); the run is RUNNING
           content:
@@ -279,6 +291,7 @@ paths:
         - {name: Last-Event-ID, in: header, schema: {type: integer, minimum: 0}}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: Event stream
           content:
@@ -292,6 +305,7 @@ paths:
         - $ref: "#/components/parameters/RunId"
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: The run
           content:
@@ -311,6 +325,7 @@ paths:
             schema: {$ref: "#/components/schemas/ApproveRequest"}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
         "400": {$ref: "#/components/responses/Error"}
         "200":
@@ -334,6 +349,7 @@ paths:
             schema: {$ref: "#/components/schemas/ClarifyRequest"}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
         "400": {$ref: "#/components/responses/Error"}
         "200":
@@ -349,6 +365,7 @@ paths:
       operationId: createConversation
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "201":
           description: An empty conversation owned by the caller's tenant
           content:
@@ -361,6 +378,7 @@ paths:
         - {name: conversationId, in: path, required: true, schema: {type: string, pattern: "^conv_[0-9a-f]{16}$"}}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "200":
           description: The conversation and its runs, oldest first. Another tenant's conversation is a 404.
           content:
@@ -379,6 +397,7 @@ paths:
             schema: {$ref: "#/components/schemas/RejectRequest"}
       responses:
         "401": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
         "413": {$ref: "#/components/responses/Error"}
         "400": {$ref: "#/components/responses/Error"}
         "200":

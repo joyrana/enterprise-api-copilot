@@ -49,6 +49,9 @@ agent:
   # Role -> permissions (ADR-0013). Empty: the policy shipped in the image.
   policy: ""
   allowSelfApproval: false
+  # ConfigMap whose ca.crt lists every CA to trust (public ones too), for gateways and model
+  # servers with a certificate from a private CA. Empty: the public CAs in the image.
+  caConfigMap: ""
   llm:
     provider: none # none | openai (vLLM, LiteLLM, any compatible server) | anthropic | mlx
     # Its API key: add COPILOT_LLM_API_KEY to a Secret in envFromSecrets below.
