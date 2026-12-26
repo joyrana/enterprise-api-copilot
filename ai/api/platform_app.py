@@ -121,7 +121,12 @@ def create_platform_app(services: Services, config: PlatformConfig | None = None
     specs = SpecRegistry(services)
     approvals = ApprovalService(services.approval_signer, services.policy)
     runs = RunService(
-        orchestrator, store, approvals, policy=services.policy, limits=services.limits
+        orchestrator,
+        store,
+        approvals,
+        policy=services.policy,
+        limits=services.limits,
+        approval_max_age_s=services.settings.approval_max_age_hours * 3600,
     )
 
     catalog = CatalogApi(services, config.default_environment)

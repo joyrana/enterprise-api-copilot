@@ -14,8 +14,9 @@ import asyncio
 import logging
 import os
 import socket
+import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -58,6 +59,7 @@ _log = logging.getLogger("copilot.runs")
 LEASE_S = 60.0
 RECOVERY_INTERVAL_S = 30.0
 DRAIN_S = 25.0
+APPROVAL_MAX_AGE_S = 24 * 3600.0
 
 
 class RunNotFoundError(LookupError):
@@ -145,7 +147,11 @@ class RunService:
         conversations: ConversationStore | None = None,
         policy: PolicyDecisionPort | None = None,
         limits: UsageLimits | None = None,
+        approval_max_age_s: float = APPROVAL_MAX_AGE_S,  # 0: a request never expires
+        clock: Callable[[], float] = time.time,
     ) -> None:
+        self._approval_max_age_s = approval_max_age_s
+        self._clock = clock
         self.limits = limits
         self.orchestrator = orchestrator
         self.store = store
@@ -388,6 +394,56 @@ class RunService:
                 _log.exception("could not recover run %s", run_id)
         return recovered
 
+    async def expire_approvals(self) -> int:
+        """Close requests nobody decided on in time."""
+        store = self.store
+        if not isinstance(store, SqlRuntimeStore) or not self._approval_max_age_s:
+            return 0
+        closed = 0
+        for run_id in store.undecided_runs(self._clock() - self._approval_max_age_s):
+            try:
+                async with self._exclusive(run_id):
+                    state = store.load(run_id)
+                    if state is not None and self._expired(state):
+                        self._expire(state)
+                        closed += 1
+            except (RunConflictError, RunNotFoundError):
+                continue  # somebody is deciding on it right now
+        return closed
+
+    def _expired(self, state: RunState) -> bool:
+        """Only requests that were never sent: an unknown outcome needs a person, however old."""
+        if (
+            state.status is not RunStatus.AWAITING_APPROVAL
+            or state.pending_approval is None
+            or state.paused_at is None
+            or not 0 < self._approval_max_age_s < self._clock() - state.paused_at
+        ):
+            return False
+        key = state.idempotency_keys[state.pending_approval.step_id]
+        return (
+            not isinstance(self.store, SqlRuntimeStore)
+            or self.store.write_state(state.principal.tenant_id, key) is None
+        )
+
+    def _expire(self, state: RunState) -> None:
+        hours = f"{self._approval_max_age_s / 3600:g}"
+        state.status = RunStatus.REJECTED
+        state.message = (
+            f"Nobody approved this within {hours} hours, so it was closed. Nothing was executed. "
+            "Ask again if it is still needed."
+        )
+        state.pending_approval = None
+        state.events.append(RunEvent(kind="approval_expired", detail={"after_hours": hours}))
+        state.settled = True
+        self.store.save(state)
+
+    def _require_fresh(self, state: RunState) -> None:
+        """What an old request was based on (a balance, a status) may no longer be true."""
+        if self._expired(state):
+            self._expire(state)
+            raise RunConflictError("this request is too old to approve; it was closed, ask again")
+
     @staticmethod
     def _write_in_flight(store: SqlRuntimeStore, state: RunState) -> bool:
         if state.pending_approval is None:
@@ -415,6 +471,7 @@ class RunService:
             while True:
                 try:
                     await self.recover()
+                    await self.expire_approvals()
                 except Exception:
                     _log.exception("run recovery failed")
                 await asyncio.sleep(RECOVERY_INTERVAL_S)
@@ -499,6 +556,7 @@ class RunService:
             raise RunForbiddenError("approvals are not handled by this service")
         async with self._exclusive(run_id):
             state, pending = await self._decidable(run_id, approver)
+            self._require_fresh(state)
             self._require_other_person(state, pending.skill_id, approver)
             if pending.action_hash != action_hash:
                 raise RunConflictError("action hash does not match the pending action")
@@ -511,10 +569,9 @@ class RunService:
                 )
             except Exception as exc:  # SkillError (FORBIDDEN, INVALID_INPUT)
                 raise RunForbiddenError(str(exc)) from exc
-            resumed = await self.orchestrator.resume(run_id, approval_token=token)
-            resumed.events.append(RunEvent(kind="approved", detail={"approver": approver.subject}))
-            self.store.save(resumed)
-            return resumed
+            return await self.orchestrator.resume(
+                run_id, approval_token=token, approver=approver.subject
+            )
 
     async def resume_with_token(
         self, run_id: str, approver: Principal, approval_token: str
@@ -526,11 +583,11 @@ class RunService:
         """
         async with self._exclusive(run_id):
             state, pending = await self._decidable(run_id, approver)
+            self._require_fresh(state)
             self._require_other_person(state, pending.skill_id, approver)
-            resumed = await self.orchestrator.resume(run_id, approval_token=approval_token)
-            resumed.events.append(RunEvent(kind="approved", detail={"approver": approver.subject}))
-            self.store.save(resumed)
-            return resumed
+            return await self.orchestrator.resume(
+                run_id, approval_token=approval_token, approver=approver.subject
+            )
 
     async def reject(self, run_id: str, approver: Principal, reason: str | None) -> RunState:
         async with self._exclusive(run_id):

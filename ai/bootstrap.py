@@ -34,6 +34,8 @@ Configuration is read from environment variables (see ``.env.example``):
 ``COPILOT_LLM_API_KEY``      for ``openai`` or ``anthropic``; sent over HTTPS only unless
                              ``COPILOT_LLM_ALLOW_HTTP=true`` (a trusted cluster network)
 ``COPILOT_LLM_PRICES``       JSON: model -> [input, output] USD per million tokens, for cost records
+``COPILOT_APPROVAL_MAX_AGE_HOURS``  a request nobody approved in this time is closed (default 24,
+                          0 = never)
 ``COPILOT_RUNS_PER_MINUTE``  runs one user may start per minute, across replicas (default 30, 0 =
                              no limit)
 ``COPILOT_TOKENS_PER_DAY``   model tokens a tenant may use per UTC day: a number, or JSON
@@ -119,6 +121,8 @@ class Settings(BaseModel):
     policy_file: Path | None = None  # required outside local/test
     # Let the requester approve their own write. Deletes always need a second person.
     allow_self_approval: bool = False
+    # A request nobody approved in this time is closed. 0 = never.
+    approval_max_age_hours: float = Field(default=24, ge=0)
     state_db: str | None = Field(default=None, repr=False)
     max_response_bytes: int = 1_000_000
     http_timeout_s: float = 10.0
@@ -184,6 +188,7 @@ class Settings(BaseModel):
             if env.get("COPILOT_POLICY_FILE")
             else None,
             allow_self_approval=env.get("COPILOT_ALLOW_SELF_APPROVAL", "").lower() == "true",
+            approval_max_age_hours=float(env.get("COPILOT_APPROVAL_MAX_AGE_HOURS") or 24),
             state_db=env.get("COPILOT_STATE_DB") or None,
             llm_provider=provider,
             llm_api_key=SecretStr(env["COPILOT_LLM_API_KEY"])

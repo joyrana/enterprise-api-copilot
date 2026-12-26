@@ -103,6 +103,9 @@ Rules: `observability/prometheus/alerts.yml`. Dashboard: `observability/grafana/
 **Runs stuck in `AWAITING_APPROVAL`.** Expected until an approver acts. List the queue
 with `copilot approvals` (as a user with `approval:grant`). Approval tokens expire after
 ≤15 minutes; an expired one fails with `APPROVAL_INVALID`, so approve again from the queue.
+A request nobody approved within `COPILOT_APPROVAL_MAX_AGE_HOURS` (24) is closed as `REJECTED`
+with an `approval_expired` event: what it was based on may have changed. Nothing was sent.
+`OUTCOME_UNKNOWN` runs never expire.
 
 **`409 action hash does not match`.** The pending action changed (or the client showed a
 stale one). Re-fetch the run (`copilot runs get <id>`) and approve what is displayed.

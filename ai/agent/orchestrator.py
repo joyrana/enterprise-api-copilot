@@ -226,9 +226,11 @@ class Orchestrator:
             )
         return self._record_model_calls(state, calls)
 
-    async def resume(self, run_id: str, *, approval_token: str) -> RunState:
+    async def resume(
+        self, run_id: str, *, approval_token: str, approver: str | None = None
+    ) -> RunState:
         with llm_scope(self.telemetry, self._tenant_of(run_id)) as calls:
-            state = await self._resume(run_id, approval_token=approval_token)
+            state = await self._resume(run_id, approval_token, approver)
         return self._record_model_calls(state, calls)
 
     async def clarify(self, run_id: str, message: str) -> RunState:
@@ -354,7 +356,7 @@ class Orchestrator:
             span.set("copilot.tool_calls", state.tool_calls)
         return state
 
-    async def _resume(self, run_id: str, *, approval_token: str) -> RunState:
+    async def _resume(self, run_id: str, approval_token: str, approver: str | None) -> RunState:
         state = self.checkpoints.load(run_id)
         if state is None:
             raise KeyError(f"unknown run {run_id}")
@@ -365,14 +367,16 @@ class Orchestrator:
         # Time spent waiting for a human is not part of the run's execution budget.
         waited = round(time.time() - state.paused_at, 3) if state.paused_at else None
         start_segment(state)
+        if approver is not None:
+            state.events.append(RunEvent(kind="approved", detail={"approver": approver}))
         state.events.append(
             RunEvent(
                 kind="resumed",
                 detail={"step_id": state.pending_approval.step_id, "approval_wait_s": waited},
             )
         )
-        # Durable before the write is sent, still naming the pending step: a crash from here on
-        # must not look like a run that is simply waiting for an approver.
+        # Durable before the write is sent, with who approved it, and still naming the pending
+        # step: a crash from here on must not look like a run that waits for an approver.
         self.checkpoints.save(state)
         if state.mode == "agentic" and self.step_planner is not None:
             await self._execute_agentic(state, approval_token=approval_token)

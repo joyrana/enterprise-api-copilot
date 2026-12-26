@@ -56,6 +56,7 @@ spec:
             - { name: COPILOT_RUNTIME_MODE, value: production }
             - { name: COPILOT_POLICY_FILE, value: {{ ternary "/etc/copilot/policy.yaml" "deployment/policy/default.yaml" (not (empty .Values.agent.policy)) }} }
             - { name: COPILOT_ALLOW_SELF_APPROVAL, value: {{ .Values.agent.allowSelfApproval | quote }} }
+            - { name: COPILOT_APPROVAL_MAX_AGE_HOURS, value: {{ .Values.agent.approvalMaxAgeHours | quote }} }
             - { name: COPILOT_ENVIRONMENTS, value: {{ join "," .Values.environments | quote }} }
             - { name: COPILOT_WRITE_ENVIRONMENTS, value: {{ join "," .Values.writeEnvironments | quote }} }
             - { name: COPILOT_STATE_DB, value: {{ include "copilot.stateDb" . | quote }} }
