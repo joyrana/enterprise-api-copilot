@@ -159,19 +159,16 @@ class SafeHttpClient:
         self._policy = policy
         self._transport = transport
         self._resolver = resolver
-        self._ssl: ssl.SSLContext | None = (
-            None  # loading the CA bundle takes ~10 ms: once, not per request
-        )
+        # Loaded once: it takes ~10 ms. SSL_CERT_FILE: a bundle that also has the private CA of an
+        # internal gateway.
+        bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
+        self._ssl = ssl.create_default_context(cafile=bundle)
 
     @property
     def policy(self) -> OutboundPolicy:
         return self._policy
 
     def _client(self) -> httpx.AsyncClient:
-        if self._ssl is None:
-            # SSL_CERT_FILE: a bundle that also has the private CA of an internal gateway.
-            bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
-            self._ssl = ssl.create_default_context(cafile=bundle)
         return httpx.AsyncClient(
             transport=self._transport,
             verify=self._ssl,
