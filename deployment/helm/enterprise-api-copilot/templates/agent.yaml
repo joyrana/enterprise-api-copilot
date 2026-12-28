@@ -56,6 +56,9 @@ spec:
             - { name: COPILOT_RUNTIME_MODE, value: production }
             - { name: COPILOT_POLICY_FILE, value: {{ ternary "/etc/copilot/policy.yaml" "deployment/policy/default.yaml" (not (empty .Values.agent.policy)) }} }
             - { name: COPILOT_ALLOW_SELF_APPROVAL, value: {{ .Values.agent.allowSelfApproval | quote }} }
+            {{- if .Values.agent.caConfigMap }}
+            - { name: SSL_CERT_FILE, value: /etc/copilot-ca/ca.crt }
+            {{- end }}
             - { name: COPILOT_ENVIRONMENTS, value: {{ join "," .Values.environments | quote }} }
             - { name: COPILOT_WRITE_ENVIRONMENTS, value: {{ join "," .Values.writeEnvironments | quote }} }
             - { name: COPILOT_STATE_DB, value: {{ include "copilot.stateDb" . | quote }} }
@@ -112,11 +115,18 @@ spec:
             {{- if .Values.agent.policy }}
             - { name: policy, mountPath: /etc/copilot, readOnly: true }
             {{- end }}
+            {{- if .Values.agent.caConfigMap }}
+            - { name: ca, mountPath: /etc/copilot-ca, readOnly: true }
+            {{- end }}
       volumes:
         - { name: tmp, emptyDir: {} }
         {{- if .Values.agent.policy }}
         - name: policy
           configMap: { name: {{ $name }}-policy }
+        {{- end }}
+        {{- with .Values.agent.caConfigMap }}
+        - name: ca
+          configMap: { name: {{ . }} }
         {{- end }}
 ---
 apiVersion: v1

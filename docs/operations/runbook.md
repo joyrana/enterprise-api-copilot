@@ -126,6 +126,11 @@ does not declare idempotency-key support, only resend after confirming nothing h
 **`DESTINATION_BLOCKED`.** The outbound allowlist rejected a host. Gateway hosts come only
 from `COPILOT_GATEWAY_<ENV>_*`; never widen the allowlist to make a model-chosen URL work.
 
+**`503 STATE_UNAVAILABLE`.** PostgreSQL did not answer within the session limits the agent sets
+(5 s to connect or to get a lock, 10 s per statement, 30 s idle in a transaction). Look for a lock
+(`SELECT * FROM pg_stat_activity WHERE wait_event_type = 'Lock'`), a failover or a full disk.
+Platform queries stop after 10 s, and a silent connection after 60 s.
+
 **`ENVIRONMENT_NOT_ALLOWED`.** The environment is not in `COPILOT_ENVIRONMENTS`, or the
 action writes and the environment is not in `COPILOT_WRITE_ENVIRONMENTS`. Enabling
 production writes is a change-managed decision, not an incident fix.

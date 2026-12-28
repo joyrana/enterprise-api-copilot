@@ -74,7 +74,7 @@ jobs:
             | grep -q 'alert: CopilotDown'
           helm template x $chart --set existingSecret=s,database.host=db,auth.issuer=https://idp.example.com/realms/x \
             --set agent.autoscaling.enabled=true,backend.autoscaling.enabled=true,ingress.enabled=true,ingress.host=copilot.example.com \
-            --set-file agent.policy=deployment/policy/default.yaml | kubectl apply --dry-run=server -f -
+            --set agent.caConfigMap=company-ca --set-file agent.policy=deployment/policy/default.yaml | kubectl apply --dry-run=server -f -
       - name: Install the chart
         run: |
           for part in agent backend frontend; do
