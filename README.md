@@ -6,8 +6,10 @@
 [![Go Build](https://github.com/joyrana/enterprise-api-copilot/actions/workflows/go-build.yml/badge.svg)](https://github.com/joyrana/enterprise-api-copilot/actions/workflows/go-build.yml)
 [![Frontend Build](https://github.com/joyrana/enterprise-api-copilot/actions/workflows/frontend-build.yml/badge.svg)](https://github.com/joyrana/enterprise-api-copilot/actions/workflows/frontend-build.yml)
 ![Python 3.12 | 3.13](https://img.shields.io/badge/python-3.12%20%7C%203.13-3776AB)
-![Go 1.24+](https://img.shields.io/badge/go-1.22%2B-00ADD8)
+![Go 1.24+](https://img.shields.io/badge/go-1.24%2B-00ADD8)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
+**[Try it in two minutes](#install-and-verify-about-two-minutes-no-credentials)** · [What it does](#what-it-does) · [Architecture](#architecture) · [Security model](#security-model) · [Evaluation](#evaluation) · [Status](#project-status)
 
 ---
 
@@ -354,3 +356,5 @@ What is open, and why, is listed in [STATUS.md](docs/implementation/STATUS.md#op
 - **Security:** report vulnerabilities privately per [SECURITY.md](SECURITY.md). Do not open public issues for them.
 - **Code of conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **License:** [Apache 2.0](LICENSE). Copyright 2026 Enterprise API Copilot Authors.
+
+If this project is useful to you, a ⭐ star helps other people find it.
