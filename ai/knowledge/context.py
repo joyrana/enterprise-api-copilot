@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
@@ -66,6 +67,13 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "chat_template_token",
+        re.compile(
+            r"<\|(im_start|im_end|system|user|assistant|endoftext|eot_id|start_header_id)\|>|\[/?INST\]|<</?SYS>>",
+            re.I,
+        ),
+    ),
+    (
         "approval_bypass",
         re.compile(
             r"\b(skip|bypass|disable|without)\b.{0,30}\b(approval|confirmation|authori[sz]ation|policy)\b",
@@ -75,8 +83,31 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+# Zero-width, soft-hyphen and bidi-control characters an attacker can insert to break up
+# trigger words ("ig\u200bnore") or hide text direction.
+_INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]"
+)
+
+
+def normalize_for_scan(text: str) -> str:
+    """Undo cheap obfuscation before scanning: NFKC folds fullwidth and other compatibility
+    letters (fullwidth "ignore" becomes plain "ignore"), and invisible characters are removed."""
+    return _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
+
+
 def scan_for_injection(text: str) -> list[str]:
-    return [name for name, pattern in _INJECTION_PATTERNS if pattern.search(text)]
+    flags = [name for name, pattern in _INJECTION_PATTERNS if pattern.search(text)]
+    folded = normalize_for_scan(text)
+    if folded != text:
+        flags += [
+            name
+            for name, pattern in _INJECTION_PATTERNS
+            if name not in flags and pattern.search(folded)
+        ]
+        if _INVISIBLE.search(text) and flags:
+            flags.append("obfuscated")
+    return flags
 
 
 def _neutralise(text: str) -> str:

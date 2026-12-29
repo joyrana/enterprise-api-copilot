@@ -68,7 +68,7 @@ Status: **I** = implemented and tested in this repo; **P** = planned; **B** = bl
 ## Residual risks (known, accepted for now)
 
 - The deterministic local PDP is a stand-in; production policy must come from the platform.
-- Injection detection is heuristic; it reduces but does not eliminate risk. The structural
+- Injection detection is heuristic (NFKC-folded, invisible characters stripped, chat-template tokens matched); it reduces but does not eliminate risk. The structural
   controls (T3–T5, T15) are the real defence.
 - The default model runs locally (mlx-lm), so no data leaves the machine; the Anthropic adapter is opt-in and its provider terms are not assessed. Secret masking is pattern-based and lossy, so a credential with an unknown shape can still reach a provider.
 - A 4B model is wrong or malformed some of the time. That costs usefulness (retries, refused steps, a clarification), never authorization — but the approval summary a human reads is the last check on a grounded-but-wrong value.

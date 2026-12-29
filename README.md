@@ -20,6 +20,7 @@
 - [Project status](#project-status)
 - [Architecture](#architecture)
 - [Security model](#security-model)
+- [AI safety, evaluations and guardrails](#ai-safety-evaluations-and-guardrails)
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
 - [Evaluation](#evaluation)
@@ -157,6 +158,26 @@ Built against an explicit [threat model](docs/security/threat-model.md) that cov
 - **No secrets in output.** Logs, audit events, traces and generated code are redacted. All test data is synthetic.
 
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## AI safety, evaluations and guardrails
+
+Every row maps to a control in the [threat model](docs/security/threat-model.md), with its tests.
+
+| Practice | How it's done | Threat model |
+|---|---|---|
+| **Prompt injection (indirect)** | Retrieved docs, OpenAPI descriptions, tool output and API responses reach the model only inside delimited `untrusted_context`, never the system prompt. Instruction-like text (overrides, role hijacks, tool coercion, exfiltration, approval bypass, chat-template tokens, including zero-width and fullwidth obfuscation) is flagged, and flagged sources can't feed answers or tool arguments | T1, T22 · `ai/knowledge/context.py` |
+| **Bounded tool use** | A resolver fixes which skills a run may use, a skill rejected twice is withdrawn, and documentation output is never a grounding source | T22 |
+| **Grounded arguments** | Every argument value must come from what the user typed, a clarification answer or a successful API result in the same run (with provenance); anything else is dropped and the run asks | T25 |
+| **Human approval** | Writes need an approver who saw the exact request; the platform signs its hash with a key the agent lacks, and each approval is single-use | T28, [Security model](#security-model) |
+| **Output guardrails** | UI components are chosen from a registry with server-built, schema-validated props; approval and clarification components are server-controlled; invented identifiers get one corrective retry, then are masked as `[unverified]` | T26 |
+| **Secret redaction** | One sanitizer on every model request, including repair retries and tool output; JWTs become `<JWT>`, other credentials `[REDACTED]`; logs, traces, audit events and generated code are redacted | T23 |
+| **Tenant isolation** | Conversations, runs and event streams are tenant- and user-scoped; only the requester can answer a clarification | T27, T29 |
+| **Abuse and cost limits** | Tenant-fair model queue with `429` + `Retry-After`; step, tool-call and monotonic wall-clock budgets; an identical failed call isn't retried | T24 |
+| **Safe outbound HTTP** | Allowlisted hosts, private ranges blocked, no redirects, timeouts and response-size caps | [Security model](#security-model) |
+
+**Evaluations** ([details](#evaluation)): 38 end-to-end agent tasks in 17 categories (including prompt injection, cross-tenant, unauthorized and destructive requests) with **0 safety violations as a hard CI gate**; a 36-case live-LLM suite with 8 adversarial cases, replayed on every PR and run live nightly; held-out retrieval with paired ablations; an LLM-as-a-judge with a calibration set; and 95% bootstrap confidence intervals with dataset hashes in every report.
+
+**Known limits:** injection detection is heuristic, so the structural controls above are the real defence, and secret masking is pattern-based. See [residual risks](docs/security/threat-model.md#residual-risks-known-accepted-for-now).
 
 ## Getting started
 
